@@ -1,0 +1,101 @@
+{
+  "table1": {
+    "evomoe_entropy": 2.61,
+    "ours_entropy": 2.54,
+    "evomoe_mme": 1473.5,
+    "ours_mme": 1562.5,
+    "evomoe_mmbench": 67.2,
+    "ours_mmbench": 70.6
+  },
+  "table2": {
+    "qwen_moellava_vqa": 77.2,
+    "qwen_moellava_gqa": 61.0,
+    "qwen_evomoe_vqa": 78.6,
+    "qwen_evomoe_gqa": 62.5,
+    "qwen_ours_vqa": 80.3,
+    "qwen_ours_gqa": 64.7,
+    "phi_moellava_vqa": 78.8,
+    "phi_moellava_gqa": 62.9,
+    "phi_evomoe_vqa": 80.2,
+    "phi_evomoe_gqa": 64.4,
+    "phi_ours_vqa": 81.9,
+    "phi_ours_gqa": 66.5,
+    "p_value_qwen": 1e-06,
+    "p_value_phi": 8e-06
+  },
+  "fig8": {
+    "frob_norm": [
+      12.6,
+      8.6,
+      5.2,
+      3.4,
+      0.8
+    ],
+    "gqa_acc": [
+      62.6,
+      63.7,
+      64.7,
+      61.1,
+      55.3
+    ]
+  },
+  "table3": {
+    "shared_textvqa": 59.6,
+    "shared_pope": 82.2,
+    "dtr_textvqa": 62.4,
+    "dtr_pope": 85.1,
+    "ours_textvqa": 65.5,
+    "ours_pope": 88.8
+  },
+  "fig10": {
+    "entropy_cons": [
+      2.66,
+      2.64,
+      2.63,
+      2.62,
+      2.61,
+      2.6
+    ],
+    "entropy_mod": [
+      2.66,
+      2.62,
+      2.59,
+      2.57,
+      2.55,
+      2.54
+    ],
+    "entropy_aggr": [
+      2.66,
+      2.46,
+      2.28,
+      2.13,
+      2.01,
+      1.91
+    ],
+    "ortho_cons": [
+      1.0,
+      0.59,
+      0.35,
+      0.25,
+      0.2,
+      0.18
+    ],
+    "ortho_mod": [
+      1.0,
+      0.65,
+      0.41,
+      0.31,
+      0.27,
+      0.25
+    ],
+    "ortho_aggr": [
+      1.0,
+      0.87,
+      0.96,
+      1.05,
+      1.12,
+      1.15
+    ]
+  },
+  "elapsed_seconds": 169.72
+}
