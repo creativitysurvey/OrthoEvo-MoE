@@ -53,9 +53,9 @@ class OrthoEvoLoRAExpert(nn.Module):
         nn.init.kaiming_uniform_(self.A, a=math.sqrt(5))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x_in = x.to(dtype=self.A.dtype)
-        out = F.linear(F.linear(x_in, self.A), self.B) * self.scaling
-        return out.to(dtype=x.dtype)
+        A = self.A.to(dtype=x.dtype)
+        B = self.B.to(dtype=x.dtype)
+        return F.linear(F.linear(x, A), B) * self.scaling
 
 
 class HybridModalityRouter(nn.Module):
@@ -110,30 +110,31 @@ class HybridModalityRouter(nn.Module):
     def forward(
         self, x_flat: torch.Tensor, modality_mask: torch.Tensor
     ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
-        w_dtype = self.router_v.weight.dtype if self.router_type in ("hard_only", "hybrid") else self.wg.weight.dtype
-        x_in = x_flat.to(dtype=w_dtype)
-        T = x_in.size(0)
+        in_dtype = x_flat.dtype
         if self.router_type in ("hard_only", "hybrid"):
-            probs = x_in.new_zeros((T, self.num_experts), dtype=torch.float32)
-            vis_mask = modality_mask == 0
-            txt_mask = ~vis_mask
-
-            if vis_mask.any():
-                logits_v = self.router_v(x_in[vis_mask]).float() / self.tau
-                probs[vis_mask, : self.num_vision_experts] = F.softmax(logits_v, dim=-1)
-            if txt_mask.any():
-                logits_t = self.router_t(x_in[txt_mask]).float() / self.tau
-                probs[txt_mask, self.num_vision_experts :] = F.softmax(logits_t, dim=-1)
+            logits_v = F.linear(x_flat, self.router_v.weight.to(dtype=in_dtype)).float() / self.tau
+            logits_t = F.linear(x_flat, self.router_t.weight.to(dtype=in_dtype)).float() / self.tau
+            vis_f = (modality_mask == 0).unsqueeze(-1).float()
+            txt_f = 1.0 - vis_f
+            probs_v = F.softmax(logits_v, dim=-1) * vis_f
+            probs_t = F.softmax(logits_t, dim=-1) * txt_f
+            probs = torch.cat([probs_v, probs_t], dim=-1)
         elif self.router_type == "dtr":
-            logits = (self.wg(x_in) + self.hyper_gate(x_in)).float() / self.tau
+            hg_dtype = next(self.hyper_gate.parameters()).dtype
+            wg_out = F.linear(x_flat, self.wg.weight.to(dtype=in_dtype)).float()
+            hg_out = self.hyper_gate(x_flat.to(dtype=hg_dtype)).float()
+            logits = (wg_out + hg_out) / self.tau
             probs = F.softmax(logits, dim=-1)
         else:
-            logits = self.wg(x_in).float() / self.tau
+            logits = F.linear(x_flat, self.wg.weight.to(dtype=in_dtype)).float() / self.tau
             probs = F.softmax(logits, dim=-1)
 
         g_shared = None
         if self.shared_gate is not None:
-            g_shared = torch.sigmoid(self.shared_gate(x_in).float())
+            bias = self.shared_gate.bias.to(dtype=in_dtype) if self.shared_gate.bias is not None else None
+            g_shared = torch.sigmoid(
+                F.linear(x_flat, self.shared_gate.weight.to(dtype=in_dtype), bias).float()
+            )
 
         return probs, g_shared
 
@@ -353,21 +354,12 @@ class OrthoEvoLoRAMoELinear(nn.Module):
         return modality_mask
 
     def _select_topk(self, probs: torch.Tensor, m_flat: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-        T = probs.size(0)
         if self.router_type in ("hard_only", "hybrid"):
-            topk_probs = probs.new_zeros((T, self.top_k))
-            topk_indices = torch.zeros((T, self.top_k), dtype=torch.long, device=probs.device)
-            vis_mask = m_flat == 0
-            txt_mask = ~vis_mask
-
-            if vis_mask.any():
-                pv, iv = torch.topk(probs[vis_mask, : self.num_vision_experts], self.top_k, dim=-1)
-                topk_probs[vis_mask] = pv
-                topk_indices[vis_mask] = iv
-            if txt_mask.any():
-                pt, it = torch.topk(probs[txt_mask, self.num_vision_experts :], self.top_k, dim=-1)
-                topk_probs[txt_mask] = pt
-                topk_indices[txt_mask] = it + self.num_vision_experts
+            pv, iv = torch.topk(probs[:, : self.num_vision_experts], self.top_k, dim=-1)
+            pt, it = torch.topk(probs[:, self.num_vision_experts :], self.top_k, dim=-1)
+            vis_2d = (m_flat == 0).unsqueeze(-1)
+            topk_probs = torch.where(vis_2d, pv, pt)
+            topk_indices = torch.where(vis_2d, iv, it + self.num_vision_experts)
         else:
             topk_probs, topk_indices = torch.topk(probs, self.top_k, dim=-1)
 
@@ -377,52 +369,43 @@ class OrthoEvoLoRAMoELinear(nn.Module):
     def compute_per_pool_aux_loss(
         self, probs: torch.Tensor, topk_indices: torch.Tensor, m_flat: torch.Tensor
     ) -> Dict[str, torch.Tensor]:
-        device = probs.device
         vis_mask = m_flat == 0
         txt_mask = ~vis_mask
         N_V = self.num_vision_experts
         N_T = self.num_text_experts
         N = self.num_experts
 
-        H_v = torch.tensor(0.0, device=device)
-        H_t = torch.tensor(0.0, device=device)
-        H_v_norm = torch.tensor(0.0, device=device)
-        H_t_norm = torch.tensor(0.0, device=device)
+        vis_f = vis_mask.float()
+        txt_f = txt_mask.float()
+        vis_f_2d = vis_f.unsqueeze(-1)
+        txt_f_2d = txt_f.unsqueeze(-1)
+        n_v = vis_f.sum()
+        n_t = txt_f.sum()
+        has_v = (n_v > 0).float()
+        has_t = (n_t > 0).float()
 
         if self.router_type in ("hard_only", "hybrid"):
-            pool_losses: List[torch.Tensor] = []
-            if vis_mask.any():
-                probs_v = probs[vis_mask, :N_V]
-                P_v = probs_v.mean(dim=0)
-                f_v = (
-                    F.one_hot(topk_indices[vis_mask], num_classes=N_V)
-                    .float()
-                    .sum(dim=1)
-                    .mean(dim=0)
-                    / self.top_k
-                )
-                pool_losses.append(N_V * torch.sum(f_v * P_v))
-                H_v = -torch.sum(P_v * torch.log(P_v + self.eps))
-                H_v_norm = H_v / math.log(N_V) if N_V > 1 else torch.tensor(1.0, device=device)
+            P_v = (probs[:, :N_V] * vis_f_2d).sum(dim=0) / n_v.clamp_min(1.0)
+            f_v = (
+                (F.one_hot(topk_indices.clamp(0, N_V - 1), num_classes=N_V).float().sum(dim=1) * vis_f_2d).sum(dim=0)
+                / (n_v.clamp_min(1.0) * self.top_k)
+            )
+            l_v = N_V * torch.sum(f_v * P_v)
+            H_v = has_v * (-torch.sum(P_v * torch.log(P_v + self.eps)))
+            H_v_norm = (H_v / math.log(N_V)) if N_V > 1 else has_v
 
-            if txt_mask.any():
-                probs_t = probs[txt_mask, N_V:]
-                P_t = probs_t.mean(dim=0)
-                f_t = (
-                    F.one_hot(topk_indices[txt_mask] - N_V, num_classes=N_T)
-                    .float()
-                    .sum(dim=1)
-                    .mean(dim=0)
-                    / self.top_k
-                )
-                pool_losses.append(N_T * torch.sum(f_t * P_t))
-                H_t = -torch.sum(P_t * torch.log(P_t + self.eps))
-                H_t_norm = H_t / math.log(N_T) if N_T > 1 else torch.tensor(1.0, device=device)
+            P_t = (probs[:, N_V:] * txt_f_2d).sum(dim=0) / n_t.clamp_min(1.0)
+            f_t = (
+                (
+                    F.one_hot((topk_indices - N_V).clamp(0, N_T - 1), num_classes=N_T).float().sum(dim=1) * txt_f_2d
+                ).sum(dim=0)
+                / (n_t.clamp_min(1.0) * self.top_k)
+            )
+            l_t = N_T * torch.sum(f_t * P_t)
+            H_t = has_t * (-torch.sum(P_t * torch.log(P_t + self.eps)))
+            H_t_norm = (H_t / math.log(N_T)) if N_T > 1 else has_t
 
-            if pool_losses:
-                l_aux = torch.stack(pool_losses).mean()
-            else:
-                l_aux = torch.tensor(0.0, device=device)
+            l_aux = (has_v * l_v + has_t * l_t) / (has_v + has_t).clamp_min(1.0)
         else:
             P_all = probs.mean(dim=0)
             f_all = (
@@ -430,18 +413,17 @@ class OrthoEvoLoRAMoELinear(nn.Module):
             )
             l_aux = N * torch.sum(f_all * P_all)
 
-            if vis_mask.any():
-                P_v_full = probs[vis_mask].mean(dim=0)
-                H_v = -torch.sum(P_v_full * torch.log(P_v_full + self.eps))
-                H_v_norm = H_v / math.log(N) if N > 1 else torch.tensor(1.0, device=device)
-            if txt_mask.any():
-                P_t_full = probs[txt_mask].mean(dim=0)
-                H_t = -torch.sum(P_t_full * torch.log(P_t_full + self.eps))
-                H_t_norm = H_t / math.log(N) if N > 1 else torch.tensor(1.0, device=device)
+            P_v_full = (probs * vis_f_2d).sum(dim=0) / n_v.clamp_min(1.0)
+            H_v = has_v * (-torch.sum(P_v_full * torch.log(P_v_full + self.eps)))
+            H_v_norm = (H_v / math.log(N)) if N > 1 else has_v
+
+            P_t_full = (probs * txt_f_2d).sum(dim=0) / n_t.clamp_min(1.0)
+            H_t = has_t * (-torch.sum(P_t_full * torch.log(P_t_full + self.eps)))
+            H_t_norm = (H_t / math.log(N)) if N > 1 else has_t
 
         P_global = probs.mean(dim=0)
         H_global = -torch.sum(P_global * torch.log(P_global + self.eps))
-        H_global_norm = H_global / math.log(N) if N > 1 else torch.tensor(1.0, device=device)
+        H_global_norm = H_global / math.log(N) if N > 1 else torch.tensor(1.0, device=probs.device)
 
         return {
             "l_aux": l_aux,
@@ -568,39 +550,42 @@ class OrthoEvoLoRAMoELinear(nn.Module):
 
         x_flat = x.reshape(-1, self.d_in)
         m_flat = resolved_mask.reshape(-1)
+        T = x_flat.size(0)
+        N = self.num_experts
+        r = self.rank
+        N_V = self.num_vision_experts
+        in_dtype = x_flat.dtype
 
         probs, g_shared = self.router(x_flat, m_flat)
         topk_probs, topk_indices = self._select_topk(probs, m_flat)
 
-        delta = x_flat.new_zeros((x_flat.size(0), self.d_out), dtype=base_out.dtype)
+        all_experts = list(self.vision_experts) + list(self.text_experts)
+        A_all = torch.cat([e.A for e in all_experts], dim=0).to(dtype=in_dtype)
+        h_all = F.linear(x_flat, A_all).view(T, N, r)
 
-        N_V = self.num_vision_experts
-        for k_idx in range(self.num_experts):
-            selected_mask = topk_indices == k_idx
-            if not selected_mask.any():
-                continue
-            token_indices, k_pos = torch.where(selected_mask)
-            expert_in = x_flat[token_indices]
+        if self.training_stage == 1 and self.init_mode == "progressive":
+            # Stage 1 protects evolved experts from premature task gradient overwrite;
+            # their parameters remain differentiable w.r.t. L_ortho.
+            h_all = torch.stack(
+                [h_all[:, k, :] if (k == 0 or k == N_V) else h_all[:, k, :].detach() for k in range(N)],
+                dim=1,
+            )
+            B_all = torch.cat(
+                [e.B if (k == 0 or k == N_V) else e.B.detach() for k, e in enumerate(all_experts)],
+                dim=1,
+            ).to(dtype=in_dtype)
+        else:
+            B_all = torch.cat([e.B for e in all_experts], dim=1).to(dtype=in_dtype)
 
-            if k_idx < N_V:
-                expert = self.vision_experts[k_idx]
-                is_seed = k_idx == 0
-            else:
-                expert = self.text_experts[k_idx - N_V]
-                is_seed = (k_idx - N_V) == 0
-
-            expert_out = expert(expert_in)
-            if self.training_stage == 1 and self.init_mode == "progressive" and not is_seed:
-                # Stage 1 protects evolved experts from premature task gradient overwrite;
-                # their parameters remain differentiable w.r.t. L_ortho.
-                expert_out = expert_out.detach()
-
-            weights = topk_probs[token_indices, k_pos].unsqueeze(-1).to(expert_out.dtype)
-            delta.index_add_(0, token_indices, (expert_out * weights).to(delta.dtype))
+        w_mat = x_flat.new_zeros((T, N), dtype=topk_probs.dtype)
+        w_mat.scatter_add_(1, topk_indices, topk_probs)
+        h_weighted = (h_all * w_mat.to(dtype=in_dtype).unsqueeze(-1)).reshape(T, N * r)
+        scaling = float(self.lora_alpha) / float(r)
+        delta = (F.linear(h_weighted, B_all) * scaling).to(dtype=base_out.dtype)
 
         if self.use_shared_expert and self.shared_expert is not None and g_shared is not None:
             shared_out = self.shared_expert(x_flat)
-            delta = delta + (g_shared.to(shared_out.dtype) * shared_out).to(delta.dtype)
+            delta = delta + (g_shared.to(dtype=shared_out.dtype) * shared_out).to(dtype=delta.dtype)
 
         out = base_out + delta.reshape_as(base_out)
 

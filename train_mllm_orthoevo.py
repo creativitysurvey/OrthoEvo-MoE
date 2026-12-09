@@ -450,18 +450,24 @@ def build_collate_fn(processor, image_token_id: int, max_length: int, is_qwen_vl
             )
 
         input_ids = inputs["input_ids"]
-        if max_length is not None and input_ids.size(1) > max_length:
+        orig_bsz, orig_seq_len = input_ids.shape[:2]
+        if max_length is not None and orig_seq_len > max_length:
             img_pos = input_ids == image_token_id
             if img_pos.any():
                 last_img_pos = int(img_pos.nonzero(as_tuple=False)[:, 1].max().item())
-                eff_len = min(input_ids.size(1), max(max_length, last_img_pos + 16))
+                eff_len = min(orig_seq_len, max(max_length, last_img_pos + 16))
             else:
                 eff_len = max_length
-            inputs["input_ids"] = input_ids[:, :eff_len]
-            if "attention_mask" in inputs and torch.is_tensor(inputs["attention_mask"]):
-                inputs["attention_mask"] = inputs["attention_mask"][:, :eff_len]
-            if "token_type_ids" in inputs and torch.is_tensor(inputs["token_type_ids"]):
-                inputs["token_type_ids"] = inputs["token_type_ids"][:, :eff_len]
+            skip_vision_keys = {"pixel_values", "image_grid_thw", "pixel_values_videos", "video_grid_thw"}
+            for k, v in list(inputs.items()):
+                if (
+                    k not in skip_vision_keys
+                    and torch.is_tensor(v)
+                    and v.dim() >= 2
+                    and v.shape[0] == orig_bsz
+                    and v.shape[1] == orig_seq_len
+                ):
+                    inputs[k] = v[:, :eff_len]
             input_ids = inputs["input_ids"]
 
         attention_mask = inputs.get("attention_mask")
@@ -925,6 +931,16 @@ def main():
     save_orthoevo_adapter(model, moe_config, out_dir / "orthoevo_adapter.pt")
 
     last_rec = history[-1] if history else {}
+    final_effective_rank = last_rec.get("effective_rank", 0.0)
+    with torch.no_grad():
+        eranks = [
+            float(m.compute_orthogonal_penalty(include_diagnostics=True)["effective_rank"].item())
+            for m in moe_modules
+            if hasattr(m, "compute_orthogonal_penalty")
+        ]
+    if eranks:
+        final_effective_rank = round(sum(eranks) / len(eranks), 2)
+
     wall_s = max(time.time() - t_start, 1e-6)
     meta = {
         "args": vars(args),
@@ -938,7 +954,7 @@ def main():
             "final_l_ortho": last_rec.get("l_ortho"),
             "final_H_v_norm": last_rec.get("H_v_norm"),
             "final_H_t_norm": last_rec.get("H_t_norm"),
-            "final_effective_rank": last_rec.get("effective_rank"),
+            "final_effective_rank": final_effective_rank,
             "peak_vram_gb": last_rec.get("peak_vram_gb", 0.0),
             "tokens_per_sec": round(total_tokens / wall_s, 1),
         },

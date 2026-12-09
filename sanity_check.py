@@ -557,7 +557,39 @@ def test_training_and_eval_helpers():
     assert _extract_lmms_task_score("mme", {"mme_perception_score,none": 1523.4, "mme_cognition_score,none": 310.0}) == 1523.4
     assert _extract_lmms_task_score("vqav2_val_lite", {"exact_match,none": 0.7915}) == 79.15
     assert _extract_lmms_task_score("mmbench_en_dev", {"gpt_eval_score,none": 74.8}) == 74.8
-    print("[PASS] Check 8: HF row normalization, EOS-preserving label masking, & lmms-eval score extraction")
+
+    # 4. build_collate_fn slices all sequence tensors (incl. mm_token_type_ids) consistently while preserving image tensors
+    from train_mllm_orthoevo import build_collate_fn
+
+    class MockProcessor:
+        tokenizer = tok
+
+        def __call__(self, text=None, images=None, return_tensors="pt", padding=True, truncation=False):
+            bsz = len(text)
+            ids = torch.full((bsz, 1039), 50, dtype=torch.long)
+            ids[:, 10:138] = 999
+            attn = torch.ones((bsz, 1039), dtype=torch.long)
+            mm_types = torch.zeros((bsz, 1039), dtype=torch.long)
+            mm_types[:, 10:138] = 1
+            return {
+                "input_ids": ids,
+                "attention_mask": attn,
+                "mm_token_type_ids": mm_types,
+                "pixel_values": torch.randn(256, 1176),
+                "image_grid_thw": torch.tensor([[1, 16, 16], [1, 16, 16]], dtype=torch.long),
+            }
+
+    collate = build_collate_fn(MockProcessor(), image_token_id=999, max_length=1024, is_qwen_vl=True)
+    collated = collate([{"text": "a", "image": img1}, {"text": "b", "image": img2}])
+    assert collated["input_ids"].shape == (2, 1024)
+    assert collated["attention_mask"].shape == (2, 1024)
+    assert collated["mm_token_type_ids"].shape == (2, 1024)
+    assert collated["labels"].shape == (2, 1024)
+    assert collated["modality_mask"].shape == (2, 1024)
+    assert collated["pixel_values"].shape == (256, 1176)
+    assert collated["image_grid_thw"].shape == (2, 3)
+    assert int((collated["input_ids"] == 999).sum().item()) == 256
+    print("[PASS] Check 8: HF row normalization, EOS-preserving label masking, mm_token_type_ids slicing, & lmms-eval score extraction")
 
 
 if __name__ == "__main__":
