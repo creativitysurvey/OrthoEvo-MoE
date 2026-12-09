@@ -589,7 +589,21 @@ def test_training_and_eval_helpers():
     assert collated["pixel_values"].shape == (256, 1176)
     assert collated["image_grid_thw"].shape == (2, 3)
     assert int((collated["input_ids"] == 999).sum().item()) == 256
-    print("[PASS] Check 8: HF row normalization, EOS-preserving label masking, mm_token_type_ids slicing, & lmms-eval score extraction")
+
+    # 5. _build_lmms_model_args avoids passing unaccepted kwargs when lmms-eval model asserts kwargs == {}
+    from eval_and_profile import _build_lmms_model_args
+
+    class StrictLmmsModel:
+        def __init__(self, pretrained, max_pixels=401408, **kwargs):
+            assert kwargs == {}, f"Unexpected kwargs: {kwargs}"
+
+    strict_args = _build_lmms_model_args(
+        StrictLmmsModel, "Qwen/Qwen2-VL-2B-Instruct", "qwen2_vl", bf16=True, max_pixels=401408, num_gpus=1
+    )
+    assert "pretrained=Qwen/Qwen2-VL-2B-Instruct" in strict_args
+    assert "max_pixels=401408" in strict_args
+    assert "dtype=" not in strict_args
+    print("[PASS] Check 8: HF row normalization, EOS masking, mm_token_type_ids slicing, & lmms-eval args/score helpers")
 
 
 if __name__ == "__main__":

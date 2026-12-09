@@ -340,8 +340,48 @@ def _profile_model_throughput_and_diagnostics(
     return tokens_per_sec, diagnostics
 
 
-def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
+def _build_lmms_model_args(
+    model_cls,
+    model_name_or_path: str,
+    lmms_model_type: str,
+    bf16: bool,
+    max_pixels: int,
+    num_gpus: int,
+) -> str:
     import inspect
+
+    explicit_params = set()
+    sig_known = False
+    if model_cls is not None:
+        try:
+            sig = inspect.signature(model_cls.__init__)
+            explicit_params = {
+                name
+                for name, p in sig.parameters.items()
+                if p.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+            }
+            sig_known = True
+        except Exception:
+            sig_known = False
+
+    def _supports_explicit(name: str) -> bool:
+        return (not sig_known) or (name in explicit_params)
+
+    dtype_str = "bfloat16" if bf16 else "float32"
+    arg_parts = [f"pretrained={model_name_or_path}"]
+    if sig_known:
+        if "dtype" in explicit_params:
+            arg_parts.append(f"dtype={dtype_str}")
+        elif "torch_dtype" in explicit_params:
+            arg_parts.append(f"torch_dtype={dtype_str}")
+    if "qwen" in lmms_model_type.lower() and _supports_explicit("max_pixels"):
+        arg_parts.append(f"max_pixels={max_pixels}")
+    if num_gpus > 1 and _supports_explicit("device_map"):
+        arg_parts.append("device_map=auto")
+    return ",".join(arg_parts)
+
+
+def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
     import lmms_eval
     from lmms_eval import evaluator
     import transformers
@@ -393,32 +433,24 @@ def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
 
         cls_obj.from_pretrained = make_patched(orig_fp, cls_obj.__name__)
 
-    dtype_str = "bfloat16" if args.bf16 else "float32"
-    sig_params = set()
-    accepts_kwargs = False
-    sig_known = False
+    model_cls = None
     try:
         model_cls = lmms_eval.models.get_model(args.lmms_model_type)
-        sig = inspect.signature(model_cls.__init__)
-        sig_params = set(sig.parameters.keys())
-        accepts_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-        sig_known = True
     except Exception:
-        pass
+        try:
+            model_cls = lmms_eval.api.registry.get_model(args.lmms_model_type)
+        except Exception:
+            model_cls = None
 
-    def _supports_arg(name: str) -> bool:
-        return (not sig_known) or accepts_kwargs or (name in sig_params)
-
-    arg_parts = [f"pretrained={args.model_name_or_path}"]
-    if _supports_arg("dtype"):
-        arg_parts.append(f"dtype={dtype_str}")
-    elif _supports_arg("torch_dtype"):
-        arg_parts.append(f"torch_dtype={dtype_str}")
-    if "qwen" in args.lmms_model_type.lower() and _supports_arg("max_pixels"):
-        arg_parts.append(f"max_pixels={args.max_pixels}")
-    if args.num_gpus > 1 and _supports_arg("device_map"):
-        arg_parts.append("device_map=auto")
-    model_args = ",".join(arg_parts)
+    model_args = _build_lmms_model_args(
+        model_cls=model_cls,
+        model_name_or_path=args.model_name_or_path,
+        lmms_model_type=args.lmms_model_type,
+        bf16=args.bf16,
+        max_pixels=args.max_pixels,
+        num_gpus=args.num_gpus,
+    )
+    print(f"[OrthoEvo] lmms_eval model_args={model_args}")
 
     tasks = [t.strip() for t in args.tasks.split(",") if t.strip()]
     if torch.cuda.is_available():
