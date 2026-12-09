@@ -1,0 +1,41 @@
+{
+  "config": {
+    "num_vision_experts": 4,
+    "num_text_experts": 4,
+    "rank": 16,
+    "top_k": 2,
+    "use_shared_expert": true
+  },
+  "backbones": {
+    "qwen2_vl_2b": {
+      "display_name": "Qwen2-VL-2B",
+      "base_params_B": 2.21,
+      "std_lora_params_M": 14.11,
+      "trainable_params_M": 129.99,
+      "trainable_pct": 5.88,
+      "active_lora_params_M": 45.35,
+      "active_pct": 2.05,
+      "full_ffn_moe_added_B": 8.09,
+      "orthoevo_gram_mem_MB": 2.62,
+      "full_ffn_gram_mem_GB": 135.95,
+      "gram_mem_reduction_x": 53035.0,
+      "orthoevo_m_over_d": 0.0417,
+      "full_ffn_m_over_d": 23.3
+    },
+    "llava_1_5_7b": {
+      "display_name": "LLaVA-1.5-7B",
+      "base_params_B": 7.06,
+      "std_lora_params_M": 23.2,
+      "trainable_params_M": 214.33,
+      "trainable_pct": 3.03,
+      "active_lora_params_M": 75.13,
+      "active_pct": 1.06,
+      "full_ffn_moe_added_B": 30.3,
+      "orthoevo_gram_mem_MB": 3.0,
+      "full_ffn_gram_mem_GB": 247.12,
+      "gram_mem_reduction_x": 84352.0,
+      "orthoevo_m_over_d": 0.0156,
+      "full_ffn_m_over_d": 10.8
+    }
+  }
+}
