@@ -456,6 +456,36 @@ def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
     if torch.cuda.is_available():
         torch.cuda.reset_peak_memory_stats()
 
+    ds_patches: List[Tuple[object, str, object]] = []
+    try:
+        import datasets
+        import datasets.load
+        import huggingface_hub
+
+        get_tok_fn = getattr(huggingface_hub, "get_token", None)
+        hf_tok = get_tok_fn() if callable(get_tok_fn) else None
+        if not hf_tok:
+            def _make_no_token_wrapper(orig_fn):
+                @functools.wraps(orig_fn)
+                def _wrapped(*d_args, **d_kwargs):
+                    if d_kwargs.get("token") is True:
+                        d_kwargs = dict(d_kwargs)
+                        d_kwargs["token"] = False
+                    return orig_fn(*d_args, **d_kwargs)
+
+                return _wrapped
+
+            for mod_obj in (datasets, datasets.load):
+                for fn_name in ("load_dataset", "load_dataset_builder"):
+                    if hasattr(mod_obj, fn_name):
+                        orig_fn = getattr(mod_obj, fn_name)
+                        ds_patches.append((mod_obj, fn_name, orig_fn))
+                        setattr(mod_obj, fn_name, _make_no_token_wrapper(orig_fn))
+            if ds_patches:
+                print("[OrthoEvo] No HF token detected; coercing lmms-eval token=True -> token=False for public benchmarks.")
+    except Exception:
+        pass
+
     t0 = time.time()
     try:
         eval_kwargs = dict(
@@ -472,6 +502,8 @@ def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
         else:
             raise RuntimeError("lmms_eval.evaluator.simple_evaluate not found in installed lmms-eval.")
     finally:
+        for mod_obj, fn_name, orig_fn in reversed(ds_patches):
+            setattr(mod_obj, fn_name, orig_fn)
         for cls_obj, attr, in_dict, raw_val in reversed(originals):
             if in_dict:
                 setattr(cls_obj, attr, raw_val)
@@ -640,7 +672,7 @@ def run_gpu_eval_mode(args: argparse.Namespace) -> None:
         metrics = _run_native_eval_backend(args)
 
     out_path = out_dir / "eval_metrics.json"
-    out_path.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    out_path.write_text(json.dumps(metrics, indent=2, default=str), encoding="utf-8")
     print(f"Saved GPU evaluation metrics to {out_path}")
 
 
