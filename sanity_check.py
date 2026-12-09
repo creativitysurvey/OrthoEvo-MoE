@@ -5,6 +5,7 @@ import torch.nn.functional as F
 
 from pathlib import Path
 import tempfile
+import torch.utils.checkpoint as cp
 
 from orthoevo_moe import (
     ModalityMaskContext,
@@ -14,6 +15,7 @@ from orthoevo_moe import (
     inject_orthoevo_lora_moe,
     load_orthoevo_adapter,
     save_orthoevo_adapter,
+    set_moe_aux_grad_scale,
     set_moe_collect_diagnostics,
     set_moe_stage,
     step_progressive_evolution,
@@ -358,6 +360,206 @@ def test_gpu_readiness_and_adapter_roundtrip():
     print("[PASS] Check 6: GPU bfloat16, vision exclusion, LLaVA/beam expansion, single_lora, & adapter roundtrip")
 
 
+def test_gradient_checkpointing_loss_parity():
+    class TinyBlock(nn.Module):
+        def __init__(self, d_model=48, d_ffn=96):
+            super().__init__()
+            self.norm = nn.LayerNorm(d_model)
+            self.gate_proj = nn.Linear(d_model, d_ffn, bias=False)
+            self.up_proj = nn.Linear(d_model, d_ffn, bias=False)
+            self.down_proj = nn.Linear(d_ffn, d_model, bias=False)
+
+        def forward(self, x):
+            h = self.norm(x)
+            return x + self.down_proj(F.silu(self.gate_proj(h)) * self.up_proj(h))
+
+    class TwoLayerModel(nn.Module):
+        def __init__(self, use_ckpt: bool = False, use_reentrant: bool = False):
+            super().__init__()
+            self.blocks = nn.ModuleList([TinyBlock(), TinyBlock()])
+            self.use_ckpt = use_ckpt
+            self.use_reentrant = use_reentrant
+
+        def forward(self, x):
+            h = x
+            if self.use_ckpt and not h.requires_grad:
+                h = h.detach().requires_grad_(True)
+            for blk in self.blocks:
+                if self.use_ckpt:
+                    h = cp.checkpoint(blk, h, use_reentrant=self.use_reentrant)
+                else:
+                    h = blk(h)
+            return h
+
+    alpha_aux = 0.05
+    lambda_ortho = 0.12
+    grad_accum = 2
+
+    for stage in (1, 2):
+        for use_reentrant in (False, True):
+            torch.manual_seed(2025)
+            m_ref = TwoLayerModel(use_ckpt=False)
+            ref_mods, _ = inject_orthoevo_lora_moe(
+                m_ref,
+                target_module_names=("gate_proj", "up_proj", "down_proj"),
+                num_vision_experts=4,
+                num_text_experts=4,
+                rank=4,
+                top_k=2,
+                router_type="hybrid",
+                init_mode="progressive",
+                training_stage=stage,
+            )
+            with torch.no_grad():
+                for mod in ref_mods:
+                    for exp in list(mod.vision_experts) + list(mod.text_experts) + [mod.shared_expert]:
+                        exp.B.normal_(0.0, 0.04)
+
+            torch.manual_seed(2025)
+            m_ckpt = TwoLayerModel(use_ckpt=True, use_reentrant=use_reentrant)
+            ckpt_mods, _ = inject_orthoevo_lora_moe(
+                m_ckpt,
+                target_module_names=("gate_proj", "up_proj", "down_proj"),
+                num_vision_experts=4,
+                num_text_experts=4,
+                rank=4,
+                top_k=2,
+                router_type="hybrid",
+                init_mode="progressive",
+                training_stage=stage,
+            )
+            m_ckpt.load_state_dict(m_ref.state_dict())
+            set_moe_aux_grad_scale(ckpt_mods, alpha_aux / float(len(ckpt_mods) * grad_accum))
+
+            m_ref.train()
+            m_ckpt.train()
+            m_ref.zero_grad()
+            m_ckpt.zero_grad()
+
+            torch.manual_seed(77)
+            micro_batches = [
+                (
+                    torch.randn(2, 10, 48),
+                    torch.cat([torch.zeros(2, 6, dtype=torch.long), torch.ones(2, 4, dtype=torch.long)], dim=1),
+                )
+                for _ in range(grad_accum)
+            ]
+
+            for x_b, mask_b in micro_batches:
+                with ModalityMaskContext.use(mask_b):
+                    y_ref = m_ref(x_b)
+                    ref_losses = collect_moe_losses(ref_mods)
+                    total_ref = y_ref.pow(2).mean() + alpha_aux * ref_losses["l_aux"] + lambda_ortho * ref_losses["l_ortho"]
+                    (total_ref / grad_accum).backward()
+
+                    y_ckpt = m_ckpt(x_b)
+                    ckpt_losses = collect_moe_losses(ckpt_mods)
+                    assert ckpt_losses["l_ortho"].requires_grad, "l_ortho must stay differentiable under checkpointing"
+                    total_ckpt = y_ckpt.pow(2).mean() + lambda_ortho * ckpt_losses["l_ortho"]
+                    (total_ckpt / grad_accum).backward()
+
+            # Check non-zero gradients on evolved A (L_ortho), routers (L_aux), & seed B (L_task)
+            assert ckpt_mods[0].vision_experts[1].A.grad is not None and ckpt_mods[0].vision_experts[1].A.grad.abs().max() > 0
+            assert ckpt_mods[0].router.router_v.weight.grad is not None and ckpt_mods[0].router.router_v.weight.grad.abs().max() > 0
+            assert ckpt_mods[0].router.router_t.weight.grad is not None and ckpt_mods[0].router.router_t.weight.grad.abs().max() > 0
+            assert ckpt_mods[0].vision_experts[0].B.grad is not None and ckpt_mods[0].vision_experts[0].B.grad.abs().max() > 0
+
+            max_grad_diff = 0.0
+            for (name_r, p_r), (name_c, p_c) in zip(m_ref.named_parameters(), m_ckpt.named_parameters()):
+                if not p_r.requires_grad:
+                    continue
+                assert (p_r.grad is None) == (p_c.grad is None), f"Grad presence mismatch on {name_r}"
+                if p_r.grad is not None:
+                    diff = (p_r.grad - p_c.grad).abs().max().item()
+                    if diff > max_grad_diff:
+                        max_grad_diff = diff
+            assert max_grad_diff < 1e-5, (
+                f"Grad parity mismatch (stage={stage}, use_reentrant={use_reentrant}): max_diff={max_grad_diff}"
+            )
+
+    print("[PASS] Check 7: Gradient checkpointing exact parity for L_task + L_aux + L_ortho (Stages 1 & 2, use_reentrant F/T)")
+
+
+def test_training_and_eval_helpers():
+    from PIL import Image
+    from eval_and_profile import _extract_lmms_task_score
+    from train_mllm_orthoevo import _mask_non_assistant_labels, _normalize_hf_row
+
+    # 1. HF dataset row normalization (OpenAI messages, multi-image rejection, LLaVA conversations)
+    img1 = Image.new("RGB", (64, 64), color=(128, 128, 128))
+    img2 = Image.new("RGB", (64, 64), color=(64, 64, 64))
+    convs_msg, out_im = _normalize_hf_row(
+        {
+            "images": [img1],
+            "messages": [
+                {"role": "user", "content": [{"type": "image"}, {"type": "text", "text": "What color?"}]},
+                {"role": "assistant", "content": [{"type": "text", "text": "Gray."}]},
+            ],
+        }
+    )
+    assert len(convs_msg) == 2 and convs_msg[1]["value"] == "Gray." and out_im is not None
+
+    convs_multi, out_multi = _normalize_hf_row(
+        {
+            "images": [img1, img2],
+            "messages": [
+                {"role": "user", "content": "Compare"},
+                {"role": "assistant", "content": "Different"},
+            ],
+        }
+    )
+    assert convs_multi == [] and out_multi is None
+
+    convs_llava, out_llava = _normalize_hf_row(
+        {
+            "image": img1,
+            "conversations": [{"from": "human", "value": "<image>\nHi"}, {"from": "gpt", "value": "Hello"}],
+        }
+    )
+    assert len(convs_llava) == 2 and out_llava is not None
+
+    # 2. _mask_non_assistant_labels preserves EOS when pad_token_id == eos_token_id via attention_mask
+    class MockTokenizer:
+        eos_token_id = 2
+        pad_token_id = 2
+
+        def encode(self, text, add_special_tokens=False):
+            mapping = {
+                "\nASSISTANT:": [10, 11],
+                "ASSISTANT:": [11],
+                "\nUSER:": [10, 12],
+                "USER:": [12],
+            }
+            return mapping.get(text, [])
+
+        def convert_tokens_to_ids(self, tok_str):
+            return 2
+
+    tok = MockTokenizer()
+    # [USER:, 50, \nASSISTANT:, 60, 61, eos(2), pad(2), pad(2)]
+    input_ids = torch.tensor([[12, 50, 10, 11, 60, 61, 2, 2, 2]], dtype=torch.long)
+    attn_mask = torch.tensor([[1, 1, 1, 1, 1, 1, 1, 0, 0]], dtype=torch.long)
+    labels = _mask_non_assistant_labels(
+        input_ids=input_ids,
+        labels=input_ids.clone(),
+        tokenizer=tok,
+        is_qwen_vl=False,
+        image_token_id=999,
+        pad_id=2,
+        attention_mask=attn_mask,
+    )
+    expected = [-100, -100, -100, -100, 60, 61, 2, -100, -100]
+    assert labels[0].tolist() == expected, f"Expected {expected}, got {labels[0].tolist()}"
+
+    # 3. _extract_lmms_task_score priority across benchmarks
+    assert _extract_lmms_task_score("pope", {"pope_yes_ratio,none": 0.51, "pope_f1_score,none": 0.8723}) == 87.23
+    assert _extract_lmms_task_score("mmstar", {"coarse perception,none": 0.71, "average,none": 0.642}) == 64.2
+    assert _extract_lmms_task_score("mme", {"mme_perception_score,none": 1523.4, "mme_cognition_score,none": 310.0}) == 1523.4
+    assert _extract_lmms_task_score("vqav2_val_lite", {"exact_match,none": 0.7915}) == 79.15
+    assert _extract_lmms_task_score("mmbench_en_dev", {"gpt_eval_score,none": 74.8}) == 74.8
+    print("[PASS] Check 8: HF row normalization, EOS-preserving label masking, & lmms-eval score extraction")
+
+
 if __name__ == "__main__":
     test_dual_pool_task_gradient_flow()
     test_zero_cross_modal_gradient_leakage()
@@ -365,4 +567,6 @@ if __name__ == "__main__":
     test_skewed_ratio_load_balancing_and_entropy()
     test_transformer_injection_and_context()
     test_gpu_readiness_and_adapter_roundtrip()
+    test_gradient_checkpointing_loss_parity()
+    test_training_and_eval_helpers()
     print("ALL SANITY CHECKS PASSED SUCCESSFULLY!")

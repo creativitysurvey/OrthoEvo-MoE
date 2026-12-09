@@ -84,12 +84,24 @@ def _extract_run_record(run_dir: Path) -> Dict[str, float]:
         rec["Lortho"] = float(lo)
 
     prof = eval_data.get("profiling", {})
-    vram = prof.get("peak_vram_gb", t_sum.get("peak_vram_gb"))
-    tps = prof.get("tokens_per_sec", t_sum.get("tokens_per_sec"))
-    if isinstance(vram, (int, float)) and vram > 0:
-        rec["Vram"] = float(vram)
-    if isinstance(tps, (int, float)) and tps > 0:
-        rec["Tps"] = float(tps)
+    e_vram = prof.get("peak_vram_gb")
+    e_tps = prof.get("tokens_per_sec")
+    t_vram = t_sum.get("peak_vram_gb")
+    t_tps = t_sum.get("tokens_per_sec")
+
+    if isinstance(e_vram, (int, float)) and e_vram > 0 and isinstance(e_tps, (int, float)) and e_tps > 0:
+        rec["Vram"] = float(e_vram)
+        rec["Tps"] = float(e_tps)
+    elif isinstance(t_vram, (int, float)) and t_vram > 0 and isinstance(t_tps, (int, float)) and t_tps > 0:
+        rec["Vram"] = float(t_vram)
+        rec["Tps"] = float(t_tps)
+    else:
+        vram = e_vram if (isinstance(e_vram, (int, float)) and e_vram > 0) else t_vram
+        tps = e_tps if (isinstance(e_tps, (int, float)) and e_tps > 0) else t_tps
+        if isinstance(vram, (int, float)) and vram > 0:
+            rec["Vram"] = float(vram)
+        if isinstance(tps, (int, float)) and tps > 0:
+            rec["Tps"] = float(tps)
     return rec
 
 

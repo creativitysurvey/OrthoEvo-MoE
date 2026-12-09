@@ -37,11 +37,16 @@ BACKBONE_SPECS = {
 
 TASK_TO_METRIC_TAG = {
     "vqav2_val": "Vqa",
+    "vqav2_val_lite": "Vqa",
     "gqa": "Gqa",
+    "gqa_lite": "Gqa",
     "textvqa_val": "Textvqa",
+    "textvqa_val_lite": "Textvqa",
     "pope": "Pope",
     "mme": "Mme",
+    "mme_perception": "Mme",
     "mmbench_en_dev": "Mmb",
+    "mmbench_en_dev_lite": "Mmb",
     "mmstar": "Mmstar",
 }
 
@@ -212,77 +217,208 @@ def attach_modality_mask_hooks(model, image_token_id: int):
 def _extract_lmms_task_score(task_name: str, task_dict: Dict) -> Optional[float]:
     if not isinstance(task_dict, dict):
         return None
-    if task_name == "mme":
+    t_lower = task_name.lower()
+
+    if t_lower.startswith("mme"):
+        for pk in ("mme_perception_score,none", "mme_perception_score"):
+            if pk in task_dict and isinstance(task_dict[pk], (int, float)):
+                return round(float(task_dict[pk]), 2)
         for k, v in task_dict.items():
-            if "perception" in k.lower() and isinstance(v, (int, float)):
+            kl = k.lower()
+            if "perception" in kl and "_stderr" not in kl and isinstance(v, (int, float)):
                 return round(float(v), 2)
-    preferred_keys = [
-        "exact_match,none",
-        "acc,none",
-        "acc_norm,none",
-        "accuracy,none",
-        "f1,none",
-        "submission,none",
-        "score,none",
-    ]
+
+    if t_lower.startswith("pope"):
+        preferred_keys = [
+            "pope_f1_score,none",
+            "pope_f1_score",
+            "pope_accuracy,none",
+            "pope_accuracy",
+            "f1,none",
+            "acc,none",
+            "accuracy,none",
+        ]
+    elif t_lower.startswith("mmstar"):
+        preferred_keys = [
+            "average,none",
+            "average",
+            "acc,none",
+            "exact_match,none",
+            "accuracy,none",
+        ]
+    elif t_lower.startswith("mmbench"):
+        preferred_keys = [
+            "gpt_eval_score,none",
+            "gpt_eval_score",
+            "acc,none",
+            "accuracy,none",
+            "exact_match,none",
+        ]
+    else:
+        preferred_keys = [
+            "exact_match,none",
+            "acc,none",
+            "acc_norm,none",
+            "accuracy,none",
+            "f1,none",
+            "submission,none",
+            "score,none",
+        ]
+
     for pk in preferred_keys:
         if pk in task_dict and isinstance(task_dict[pk], (int, float)):
             val = float(task_dict[pk])
             return round(val * 100.0 if val <= 1.0 else val, 2)
+
+    skip_tokens = ("alias", "_stderr", "yes_ratio", "precision", "recall")
     for k, v in task_dict.items():
-        if k.startswith("alias") or "_stderr" in k:
+        kl = k.lower()
+        if any(st in kl for st in skip_tokens):
             continue
         if isinstance(v, (int, float)):
             val = float(v)
-            return round(val * 100.0 if (task_name != "mme" and val <= 1.0) else val, 2)
+            return round(val * 100.0 if (not t_lower.startswith("mme") and val <= 1.0) else val, 2)
     return None
 
 
+def _profile_model_throughput_and_diagnostics(
+    model,
+    tokenizer,
+    moe_modules: List,
+    image_tid: int,
+) -> Tuple[float, Dict[str, float]]:
+    model.eval()
+    device = next(model.parameters()).device
+    if moe_modules:
+        set_moe_collect_diagnostics(moe_modules, False)
+
+    prompt = "Describe the main object in the scene concisely."
+    inputs = tokenizer(prompt, return_tensors="pt").to(device)
+    with torch.no_grad():
+        _ = model.generate(**inputs, max_new_tokens=8, do_sample=False)
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    t0 = time.time()
+    total_gen_tokens = 0
+    with torch.no_grad():
+        for _ in range(5):
+            gen_ids = model.generate(**inputs, max_new_tokens=32, do_sample=False)
+            total_gen_tokens += max(0, int(gen_ids.size(1) - inputs["input_ids"].size(1)))
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    gen_elapsed = max(time.time() - t0, 1e-6)
+    tokens_per_sec = round(total_gen_tokens / gen_elapsed, 1)
+
+    diagnostics: Dict[str, float] = {}
+    has_moe_diag = any(hasattr(m, "compute_orthogonal_penalty") for m in moe_modules)
+    if moe_modules and has_moe_diag:
+        set_moe_collect_diagnostics(moe_modules, True)
+        diag_records: List[Dict[str, float]] = []
+        with torch.no_grad():
+            seq_len = 24
+            dummy_ids = torch.randint(10, 1000, (2, seq_len), device=device)
+            dummy_ids[:, :12] = image_tid
+            mask = torch.where(dummy_ids == image_tid, 0, 1).long()
+            embed_layer = model.get_input_embeddings()
+            dummy_embeds = embed_layer(torch.clamp(dummy_ids, max=embed_layer.num_embeddings - 1))
+            lm_target = getattr(model, "model", model)
+            try:
+                with ModalityMaskContext.use(mask):
+                    if hasattr(lm_target, "language_model"):
+                        _ = lm_target.language_model(inputs_embeds=dummy_embeds)
+                    else:
+                        _ = model(inputs_embeds=dummy_embeds)
+                stats = collect_moe_losses(moe_modules)
+                diag_records.append({k: float(v.item()) for k, v in stats.items()})
+            except Exception:
+                pass
+        if diag_records:
+            for k in diag_records[0]:
+                diagnostics[k] = round(sum(r[k] for r in diag_records) / len(diag_records), 5)
+        set_moe_collect_diagnostics(moe_modules, False)
+
+    return tokens_per_sec, diagnostics
+
+
 def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
+    import inspect
     import lmms_eval
     from lmms_eval import evaluator
     import transformers
 
     has_adapter = bool(args.adapter_path and args.adapter_path.lower() != "none")
-    holder: Dict = {"moe_modules": [], "moe_config": {}}
+    holder: Dict = {"model": None, "moe_modules": [], "moe_config": {}}
     originals: List[Tuple[object, str, bool, object]] = []
 
-    if has_adapter:
-        candidate_classes = []
-        for cls_name in ("Qwen2VLForConditionalGeneration", "LlavaForConditionalGeneration", "AutoModelForCausalLM"):
-            cls_obj = getattr(transformers, cls_name, None)
-            if cls_obj is not None and hasattr(cls_obj, "from_pretrained"):
-                candidate_classes.append(cls_obj)
+    candidate_classes = []
+    for cls_name in (
+        "Qwen2VLForConditionalGeneration",
+        "LlavaForConditionalGeneration",
+        "AutoModelForVision2Seq",
+        "AutoModelForImageTextToText",
+        "AutoModelForCausalLM",
+    ):
+        cls_obj = getattr(transformers, cls_name, None)
+        if cls_obj is not None and hasattr(cls_obj, "from_pretrained"):
+            candidate_classes.append(cls_obj)
 
-        for cls_obj in candidate_classes:
-            in_dict = "from_pretrained" in cls_obj.__dict__
-            raw_attr = cls_obj.__dict__.get("from_pretrained")
-            orig_fp = cls_obj.from_pretrained
-            originals.append((cls_obj, "from_pretrained", in_dict, raw_attr))
+    for cls_obj in candidate_classes:
+        in_dict = "from_pretrained" in cls_obj.__dict__
+        raw_attr = cls_obj.__dict__.get("from_pretrained")
+        orig_fp = cls_obj.from_pretrained
+        originals.append((cls_obj, "from_pretrained", in_dict, raw_attr))
 
-            def make_patched(orig_callable):
-                def patched_from_pretrained(*fp_args, **fp_kwargs):
-                    model = orig_callable(*fp_args, **fp_kwargs)
-                    if not getattr(model, "_orthoevo_adapter_loaded", False):
+        def make_patched(orig_callable, cls_label: str):
+            def patched_from_pretrained(*fp_args, **fp_kwargs):
+                model = orig_callable(*fp_args, **fp_kwargs)
+                if not getattr(model, "_orthoevo_intercepted", False):
+                    model._orthoevo_intercepted = True
+                    holder["model"] = model
+                    if has_adapter:
                         moe_modules, moe_cfg = load_orthoevo_adapter(model, args.adapter_path, target_stage=2)
                         set_moe_collect_diagnostics(moe_modules, False)
                         image_tid = _infer_image_token_id(model)
                         attach_modality_mask_hooks(model, image_tid)
-                        model._orthoevo_adapter_loaded = True
                         holder["moe_modules"] = moe_modules
                         holder["moe_config"] = moe_cfg
-                    return model
+                        print(
+                            f"[OrthoEvo] Intercepted {cls_label}.from_pretrained and loaded "
+                            f"{len(moe_modules)} adapter layers."
+                        )
+                    else:
+                        print(f"[OrthoEvo] Intercepted {cls_label}.from_pretrained (base model).")
+                return model
 
-                return staticmethod(patched_from_pretrained)
+            return staticmethod(patched_from_pretrained)
 
-            cls_obj.from_pretrained = make_patched(orig_fp)
+        cls_obj.from_pretrained = make_patched(orig_fp, cls_obj.__name__)
 
     dtype_str = "bfloat16" if args.bf16 else "float32"
-    model_args = f"pretrained={args.model_name_or_path},dtype={dtype_str}"
-    if "qwen" in args.lmms_model_type.lower():
-        model_args += f",max_pixels={args.max_pixels}"
-    if args.num_gpus > 1:
-        model_args += ",device_map=auto"
+    sig_params = set()
+    accepts_kwargs = False
+    sig_known = False
+    try:
+        model_cls = lmms_eval.models.get_model(args.lmms_model_type)
+        sig = inspect.signature(model_cls.__init__)
+        sig_params = set(sig.parameters.keys())
+        accepts_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        sig_known = True
+    except Exception:
+        pass
+
+    def _supports_arg(name: str) -> bool:
+        return (not sig_known) or accepts_kwargs or (name in sig_params)
+
+    arg_parts = [f"pretrained={args.model_name_or_path}"]
+    if _supports_arg("dtype"):
+        arg_parts.append(f"dtype={dtype_str}")
+    elif _supports_arg("torch_dtype"):
+        arg_parts.append(f"torch_dtype={dtype_str}")
+    if "qwen" in args.lmms_model_type.lower() and _supports_arg("max_pixels"):
+        arg_parts.append(f"max_pixels={args.max_pixels}")
+    if args.num_gpus > 1 and _supports_arg("device_map"):
+        arg_parts.append("device_map=auto")
+    model_args = ",".join(arg_parts)
 
     tasks = [t.strip() for t in args.tasks.split(",") if t.strip()]
     if torch.cuda.is_available():
@@ -294,7 +430,7 @@ def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
             model=args.lmms_model_type,
             model_args=model_args,
             tasks=tasks,
-            batch_size="1",
+            batch_size=str(args.eval_batch_size),
             device="cuda" if torch.cuda.is_available() else "cpu",
             limit=args.max_eval_samples,
             log_samples=True,
@@ -304,14 +440,39 @@ def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
         else:
             raise RuntimeError("lmms_eval.evaluator.simple_evaluate not found in installed lmms-eval.")
     finally:
-        for cls_obj, attr, in_dict, raw_val in originals:
+        for cls_obj, attr, in_dict, raw_val in reversed(originals):
             if in_dict:
                 setattr(cls_obj, attr, raw_val)
             elif attr in cls_obj.__dict__:
                 delattr(cls_obj, attr)
 
+    if has_adapter and not holder["moe_modules"]:
+        raise RuntimeError(
+            "OrthoEvo adapter hook was not triggered during lmms-eval model loading! "
+            f"Verify lmms_model_type={args.lmms_model_type} uses transformers from_pretrained."
+        )
+
     elapsed = max(time.time() - t0, 1e-6)
     peak_vram_gb = round(torch.cuda.max_memory_allocated() / (1024 ** 3), 2) if torch.cuda.is_available() else 0.0
+
+    tokens_per_sec: Optional[float] = None
+    diagnostics: Dict[str, float] = {}
+    if holder.get("model") is not None:
+        try:
+            tok = transformers.AutoTokenizer.from_pretrained(
+                args.model_name_or_path, trust_remote_code=True, local_files_only=args.local_files_only
+            )
+            image_tid = _infer_image_token_id(holder["model"], tok)
+            tokens_per_sec, diagnostics = _profile_model_throughput_and_diagnostics(
+                holder["model"], tok, holder["moe_modules"], image_tid
+            )
+        except Exception as exc:
+            print(f"[OrthoEvo] Skipped optional post-eval throughput/diagnostics probe: {exc}")
+
+    moe_config = dict(holder["moe_config"])
+    holder.clear()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
     results_raw = raw_res.get("results", {})
     benchmarks: Dict[str, Optional[float]] = {}
@@ -320,17 +481,22 @@ def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
         t_res = results_raw.get(task_name, {})
         benchmarks[metric_tag] = _extract_lmms_task_score(task_name, t_res)
 
+    profiling: Dict[str, object] = {
+        "peak_vram_gb": peak_vram_gb,
+        "eval_wall_seconds": round(elapsed, 2),
+    }
+    if tokens_per_sec is not None:
+        profiling["tokens_per_sec"] = tokens_per_sec
+
     return {
         "backend": "lmms_eval",
         "model_name_or_path": args.model_name_or_path,
         "adapter_path": args.adapter_path,
         "benchmarks": benchmarks,
+        "diagnostics": diagnostics,
         "raw_results": results_raw,
-        "profiling": {
-            "peak_vram_gb": peak_vram_gb,
-            "eval_wall_seconds": round(elapsed, 2),
-        },
-        "moe_config": holder["moe_config"],
+        "profiling": profiling,
+        "moe_config": moe_config,
     }
 
 
@@ -359,53 +525,14 @@ def _run_native_eval_backend(args: argparse.Namespace) -> Dict:
     model.eval()
     device = next(model.parameters()).device
 
-    # 1. Fast profiling on generation tokens/s & peak VRAM
-    if moe_modules:
-        set_moe_collect_diagnostics(moe_modules, False)
     if torch.cuda.is_available():
         torch.cuda.reset_peak_memory_stats(device)
 
     tok = getattr(processor, "tokenizer", processor)
-    prompt = "Describe the main object in the scene concisely."
-    inputs = tok(prompt, return_tensors="pt").to(device)
-    t0 = time.time()
-    total_gen_tokens = 0
-    with torch.no_grad():
-        for _ in range(5):
-            gen_ids = model.generate(**inputs, max_new_tokens=32, do_sample=False)
-            total_gen_tokens += int(gen_ids.size(1) - inputs["input_ids"].size(1))
-    gen_elapsed = max(time.time() - t0, 1e-6)
-    tokens_per_sec = round(total_gen_tokens / gen_elapsed, 1)
+    tokens_per_sec, diagnostics = _profile_model_throughput_and_diagnostics(
+        model, tok, moe_modules, image_tid
+    )
     peak_vram_gb = round(torch.cuda.max_memory_allocated(device) / (1024 ** 3), 2) if torch.cuda.is_available() else 0.0
-
-    # 2. Diagnostic MoE telemetry collection (with synthetic or dataset multimodal inputs)
-    diagnostics: Dict[str, float] = {}
-    if moe_modules:
-        set_moe_collect_diagnostics(moe_modules, True)
-        diag_records: List[Dict[str, float]] = []
-        with torch.no_grad():
-            seq_len = 24
-            dummy_ids = torch.randint(10, 1000, (2, seq_len), device=device)
-            dummy_ids[:, :12] = image_tid
-            mask = torch.where(dummy_ids == image_tid, 0, 1).long()
-            # Run text decoder / LM forward with explicit modality mask if text-only dummy check is safe
-            embed_layer = model.get_input_embeddings()
-            dummy_embeds = embed_layer(torch.clamp(dummy_ids, max=embed_layer.num_embeddings - 1))
-            lm_target = getattr(model, "model", model)
-            try:
-                with ModalityMaskContext.use(mask):
-                    if hasattr(lm_target, "language_model"):
-                        _ = lm_target.language_model(inputs_embeds=dummy_embeds)
-                    else:
-                        _ = model(inputs_embeds=dummy_embeds)
-                stats = collect_moe_losses(moe_modules)
-                diag_records.append({k: float(v.item()) for k, v in stats.items()})
-            except Exception:
-                pass
-        if diag_records:
-            for k in diag_records[0]:
-                diagnostics[k] = round(sum(r[k] for r in diag_records) / len(diag_records), 5)
-        set_moe_collect_diagnostics(moe_modules, False)
 
     # 3. Optional lightweight HF datasets evaluation for POPE / MMStar if requested
     benchmarks: Dict[str, Optional[float]] = {}
@@ -498,6 +625,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--lmms_model_type", type=str, default="qwen2_vl")
     p.add_argument("--tasks", type=str, default="vqav2_val,gqa,textvqa_val,pope,mme,mmbench_en_dev,mmstar")
     p.add_argument("--num_gpus", type=int, default=1)
+    p.add_argument("--eval_batch_size", type=int, default=1)
     p.add_argument("--max_pixels", type=int, default=401408)
     p.add_argument("--max_eval_samples", type=int, default=None)
     p.add_argument("--diag_batches", type=int, default=16)

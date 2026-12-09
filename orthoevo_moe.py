@@ -172,6 +172,22 @@ class StandardLoRALinear(nn.Module):
         return base_out + delta.to(dtype=base_out.dtype)
 
 
+class _AuxLossGradInjector(torch.autograd.Function):
+    """Injects L_aux gradients into a module forward during checkpointed backward recomputation."""
+
+    @staticmethod
+    def forward(ctx, output: torch.Tensor, aux_loss: torch.Tensor, weight: float) -> torch.Tensor:
+        ctx.weight = float(weight)
+        ctx.aux_dtype = aux_loss.dtype
+        ctx.aux_device = aux_loss.device
+        return output
+
+    @staticmethod
+    def backward(ctx, grad_output: torch.Tensor):
+        grad_aux = torch.tensor(ctx.weight, device=ctx.aux_device, dtype=ctx.aux_dtype)
+        return grad_output, grad_aux, None
+
+
 class OrthoEvoLoRAMoELinear(nn.Module):
     """Drop-in replacement for a frozen ``nn.Linear`` layer implementing OrthoEvo-LoRA-MoE."""
 
@@ -256,6 +272,7 @@ class OrthoEvoLoRAMoELinear(nn.Module):
             self.shared_expert.to(device=target_device)
 
         self.collect_diagnostics: bool = True
+        self.aux_grad_scale: float = 0.0
         self.last_aux_dict: Dict[str, torch.Tensor] = {}
 
     @torch.no_grad()
@@ -585,8 +602,17 @@ class OrthoEvoLoRAMoELinear(nn.Module):
             shared_out = self.shared_expert(x_flat)
             delta = delta + (g_shared.to(shared_out.dtype) * shared_out).to(delta.dtype)
 
+        out = base_out + delta.reshape_as(base_out)
+
         if self.training or self.collect_diagnostics:
             aux_stats = self.compute_per_pool_aux_loss(probs, topk_indices, m_flat)
+            if (
+                self.training
+                and self.aux_grad_scale > 0.0
+                and torch.is_grad_enabled()
+                and aux_stats["l_aux"].requires_grad
+            ):
+                out = _AuxLossGradInjector.apply(out, aux_stats["l_aux"], self.aux_grad_scale)
             ortho_stats = self.compute_orthogonal_penalty()
             if self.training:
                 active_stats = {
@@ -606,7 +632,7 @@ class OrthoEvoLoRAMoELinear(nn.Module):
             }
         else:
             self.last_aux_dict = {}
-        return base_out + delta.reshape_as(base_out)
+        return out
 
     @torch.no_grad()
     def progressive_evolve_step(self) -> None:
@@ -728,6 +754,21 @@ def collect_moe_losses(moe_modules: List[nn.Module]) -> Dict[str, torch.Tensor]:
     for k in keys_all:
         vals = [d[k].to(dev) for d in sample_dicts if k in d]
         aggregated[k] = torch.stack(vals).mean()
+
+    if torch.is_grad_enabled() and any(
+        isinstance(m, OrthoEvoLoRAMoELinear)
+        and m.training
+        and not m.last_aux_dict.get("l_ortho", torch.tensor(0.0)).requires_grad
+        for m in moe_modules
+    ):
+        live_ortho = [
+            m.compute_orthogonal_penalty(include_diagnostics=False)["l_ortho"].to(dev)
+            for m in moe_modules
+            if isinstance(m, OrthoEvoLoRAMoELinear)
+        ]
+        if live_ortho:
+            aggregated["l_ortho"] = torch.stack(live_ortho).mean()
+
     return aggregated
 
 
@@ -747,6 +788,12 @@ def set_moe_collect_diagnostics(moe_modules: List[nn.Module], enabled: bool) -> 
             m.collect_diagnostics = enabled
         if not enabled and hasattr(m, "last_aux_dict"):
             m.last_aux_dict = {}
+
+
+def set_moe_aux_grad_scale(moe_modules: List[nn.Module], scale: float) -> None:
+    for m in moe_modules:
+        if hasattr(m, "aux_grad_scale"):
+            m.aux_grad_scale = float(scale)
 
 
 def save_orthoevo_adapter(model: nn.Module, moe_config: Dict, save_path) -> None:
