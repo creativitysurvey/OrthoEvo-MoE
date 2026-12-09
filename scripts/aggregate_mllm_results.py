@@ -31,7 +31,7 @@ MODE_TO_ABL_TAG = {
     "orthoevo_full": "Full",
 }
 
-BENCHMARK_METRICS = ("Vqa", "Gqa", "Textvqa", "Pope", "Mme", "Mmb", "Mmstar")
+BENCHMARK_METRICS = ("Vqa", "Gqa", "Textvqa", "Pope", "Mme", "Sqa", "Mmb", "Mmstar")
 ABLATION_BENCH_METRICS = ("Gqa", "Textvqa", "Pope", "Mmstar")
 
 

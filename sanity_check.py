@@ -591,7 +591,11 @@ def test_training_and_eval_helpers():
     assert int((collated["input_ids"] == 999).sum().item()) == 256
 
     # 5. _build_lmms_model_args avoids passing unaccepted kwargs when lmms-eval model asserts kwargs == {}
-    from eval_and_profile import _build_lmms_model_args
+    from eval_and_profile import TASK_TO_METRIC_TAG, _build_lmms_model_args
+
+    assert TASK_TO_METRIC_TAG["scienceqa_img"] == "Sqa"
+    assert _extract_lmms_task_score("scienceqa_img", {"exact_match,none": 0.742}) == 74.2
+    assert _extract_lmms_task_score("mmstar", {"overall,none": 0.515}) == 51.5
 
     class StrictLmmsModel:
         def __init__(self, pretrained, max_pixels=401408, **kwargs):

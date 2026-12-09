@@ -548,7 +548,7 @@ Fig.~\ref{fig:evo_and_lambda}(a) tracks $\mathcal{L}_{\mathrm{ortho}}$ trajector
 \label{sec:mllm_protocol}
 
 \subsubsection{Backbones, Training Configuration, and Evaluation Suite}
-To ensure full reproducibility on commodity academic GPU servers ($1\text{--}4\times$ A800/RTX~4090), our training script (\texttt{train\_mllm\_orthoevo.py}) targets two representative open-source MLLM backbones: \textbf{Qwen2-VL-2B-Instruct} ($2.21\mathrm{B}$, $L=28$, $d_{\mathrm{model}}=1536$, $d_{\mathrm{ffn}}=8960$) \cite{wang2024qwen2vl} and \textbf{LLaVA-1.5-7B} ($7.06\mathrm{B}$, $L=32$, $d_{\mathrm{model}}=4096$, $d_{\mathrm{ffn}}=11008$) \cite{liu2023improved}. All FFN projections (\texttt{gate\_proj}, \texttt{up\_proj}, \texttt{down\_proj}) are wrapped with OrthoEvo-LoRA-MoE ($N_V=4, N_T=4, r=16, \alpha_{\mathrm{lora}}=32, K=2, \alpha=0.01, \lambda=0.05, [\beta_{\min}, \beta_{\max}]=[0.70, 0.89], \rho_{\mathrm{evo}}=0.20$). Models are fine-tuned for 1 epoch on \texttt{llava\_v1\_5\_mix665k} in \texttt{bfloat16} using AdamW ($\mathrm{lr}=2\times 10^{-4}$, cosine decay, 3\% linear warmup, effective batch size 16) across three random seeds ($\{42, 43, 44\}$) and evaluated uniformly via \texttt{lmms-eval} on seven public benchmarks: VQAv2 \cite{goyal2017making}, GQA \cite{hudson2019gqa}, TextVQA \cite{singh2019towards}, POPE \cite{li2023evaluating}, MME-Perception \cite{fu2023mme}, MMBench \cite{liu2024mmbench}, and MMStar \cite{chen2024mmstar}.
+To ensure full reproducibility on commodity academic GPU servers ($1\text{--}4\times$ A800/RTX~4090), our training script (\texttt{train\_mllm\_orthoevo.py}) targets two representative open-source MLLM backbones: \textbf{Qwen2-VL-2B-Instruct} ($2.21\mathrm{B}$, $L=28$, $d_{\mathrm{model}}=1536$, $d_{\mathrm{ffn}}=8960$) \cite{wang2024qwen2vl} and \textbf{LLaVA-1.5-7B} ($7.06\mathrm{B}$, $L=32$, $d_{\mathrm{model}}=4096$, $d_{\mathrm{ffn}}=11008$) \cite{liu2023improved}. All FFN projections (\texttt{gate\_proj}, \texttt{up\_proj}, \texttt{down\_proj}) are wrapped with OrthoEvo-LoRA-MoE ($N_V=4, N_T=4, r=16, \alpha_{\mathrm{lora}}=32, K=2, \alpha=0.01, \lambda=0.05, [\beta_{\min}, \beta_{\max}]=[0.70, 0.89], \rho_{\mathrm{evo}}=0.20$). Models are fine-tuned for 1 epoch on \texttt{llava\_v1\_5\_mix665k} in \texttt{bfloat16} using AdamW ($\mathrm{lr}=2\times 10^{-4}$, cosine decay, 3\% linear warmup, effective batch size 16) across three random seeds ($\{42, 43, 44\}$) and evaluated uniformly via deterministic, zero-API-judge \texttt{lmms-eval} suites on seven public benchmarks: VQAv2 \cite{goyal2017making}, GQA \cite{hudson2019gqa}, TextVQA \cite{singh2019towards} (official \texttt{LMMs-Eval-Lite} evaluation splits), POPE \cite{li2023evaluating}, MME-Perception \cite{fu2023mme}, ScienceQA-IMG \cite{lu2022learn}, and MMStar \cite{chen2024mmstar}.
 
 Tables~\ref{tab:mllm_main} and~\ref{tab:mllm_ablation} define the standardized comparison matrix and component ablation layout populated automatically from \texttt{results/mllm\_benchmarks.json} once GPU training completes (all pending GPU runs are transparently marked \tbd{}).
 
@@ -559,21 +559,21 @@ Tables~\ref{tab:mllm_main} and~\ref{tab:mllm_ablation} define the standardized c
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{llccccccc}
 \toprule
-\textbf{Backbone} & \textbf{Method} & \textbf{VQAv2} & \textbf{GQA} & \textbf{TextVQA} & \textbf{POPE} & \textbf{MME-P} & \textbf{MMBench} & \textbf{MMStar} \\
+\textbf{Backbone} & \textbf{Method} & \textbf{VQAv2} & \textbf{GQA} & \textbf{TextVQA} & \textbf{POPE} & \textbf{MME-P} & \textbf{SQA-IMG} & \textbf{MMStar} \\
 \midrule
 \multirow{5}{*}{Qwen2-VL-2B \cite{wang2024qwen2vl}}
-& Dense Zero-Shot & \mllmQwenDenseVqa & \mllmQwenDenseGqa & \mllmQwenDenseTextvqa & \mllmQwenDensePope & \mllmQwenDenseMme & \mllmQwenDenseMmb & \mllmQwenDenseMmstar \\
-& Standard LoRA \cite{hu2022lora} & \mllmQwenLoraVqa & \mllmQwenLoraGqa & \mllmQwenLoraTextvqa & \mllmQwenLoraPope & \mllmQwenLoraMme & \mllmQwenLoraMmb & \mllmQwenLoraMmstar \\
-& Static LoRA-MoE \cite{chen2024llavamole} & \mllmQwenStaticVqa & \mllmQwenStaticGqa & \mllmQwenStaticTextvqa & \mllmQwenStaticPope & \mllmQwenStaticMme & \mllmQwenStaticMmb & \mllmQwenStaticMmstar \\
-& EvoMoE-LoRA \cite{jing2026evomoe} & \mllmQwenEvomoeVqa & \mllmQwenEvomoeGqa & \mllmQwenEvomoeTextvqa & \mllmQwenEvomoePope & \mllmQwenEvomoeMme & \mllmQwenEvomoeMmb & \mllmQwenEvomoeMmstar \\
-& \textbf{OrthoEvo-MoE (Ours)} & \textbf{\mllmQwenOursVqa} & \textbf{\mllmQwenOursGqa} & \textbf{\mllmQwenOursTextvqa} & \textbf{\mllmQwenOursPope} & \textbf{\mllmQwenOursMme} & \textbf{\mllmQwenOursMmb} & \textbf{\mllmQwenOursMmstar} \\
+& Dense Zero-Shot & \mllmQwenDenseVqa & \mllmQwenDenseGqa & \mllmQwenDenseTextvqa & \mllmQwenDensePope & \mllmQwenDenseMme & \mllmQwenDenseSqa & \mllmQwenDenseMmstar \\
+& Standard LoRA \cite{hu2022lora} & \mllmQwenLoraVqa & \mllmQwenLoraGqa & \mllmQwenLoraTextvqa & \mllmQwenLoraPope & \mllmQwenLoraMme & \mllmQwenLoraSqa & \mllmQwenLoraMmstar \\
+& Static LoRA-MoE \cite{chen2024llavamole} & \mllmQwenStaticVqa & \mllmQwenStaticGqa & \mllmQwenStaticTextvqa & \mllmQwenStaticPope & \mllmQwenStaticMme & \mllmQwenStaticSqa & \mllmQwenStaticMmstar \\
+& EvoMoE-LoRA \cite{jing2026evomoe} & \mllmQwenEvomoeVqa & \mllmQwenEvomoeGqa & \mllmQwenEvomoeTextvqa & \mllmQwenEvomoePope & \mllmQwenEvomoeMme & \mllmQwenEvomoeSqa & \mllmQwenEvomoeMmstar \\
+& \textbf{OrthoEvo-MoE (Ours)} & \textbf{\mllmQwenOursVqa} & \textbf{\mllmQwenOursGqa} & \textbf{\mllmQwenOursTextvqa} & \textbf{\mllmQwenOursPope} & \textbf{\mllmQwenOursMme} & \textbf{\mllmQwenOursSqa} & \textbf{\mllmQwenOursMmstar} \\
 \midrule
 \multirow{5}{*}{LLaVA-1.5-7B \cite{liu2023improved}}
-& Dense Fine-Tuned & \mllmLlavaDenseVqa & \mllmLlavaDenseGqa & \mllmLlavaDenseTextvqa & \mllmLlavaDensePope & \mllmLlavaDenseMme & \mllmLlavaDenseMmb & \mllmLlavaDenseMmstar \\
-& Standard LoRA \cite{hu2022lora} & \mllmLlavaLoraVqa & \mllmLlavaLoraGqa & \mllmLlavaLoraTextvqa & \mllmLlavaLoraPope & \mllmLlavaLoraMme & \mllmLlavaLoraMmb & \mllmLlavaLoraMmstar \\
-& Static LoRA-MoE \cite{chen2024llavamole} & \mllmLlavaStaticVqa & \mllmLlavaStaticGqa & \mllmLlavaStaticTextvqa & \mllmLlavaStaticPope & \mllmLlavaStaticMme & \mllmLlavaStaticMmb & \mllmLlavaStaticMmstar \\
-& EvoMoE-LoRA \cite{jing2026evomoe} & \mllmLlavaEvomoeVqa & \mllmLlavaEvomoeGqa & \mllmLlavaEvomoeTextvqa & \mllmLlavaEvomoePope & \mllmLlavaEvomoeMme & \mllmLlavaEvomoeMmb & \mllmLlavaEvomoeMmstar \\
-& \textbf{OrthoEvo-MoE (Ours)} & \textbf{\mllmLlavaOursVqa} & \textbf{\mllmLlavaOursGqa} & \textbf{\mllmLlavaOursTextvqa} & \textbf{\mllmLlavaOursPope} & \textbf{\mllmLlavaOursMme} & \textbf{\mllmLlavaOursMmb} & \textbf{\mllmLlavaOursMmstar} \\
+& Dense Fine-Tuned & \mllmLlavaDenseVqa & \mllmLlavaDenseGqa & \mllmLlavaDenseTextvqa & \mllmLlavaDensePope & \mllmLlavaDenseMme & \mllmLlavaDenseSqa & \mllmLlavaDenseMmstar \\
+& Standard LoRA \cite{hu2022lora} & \mllmLlavaLoraVqa & \mllmLlavaLoraGqa & \mllmLlavaLoraTextvqa & \mllmLlavaLoraPope & \mllmLlavaLoraMme & \mllmLlavaLoraSqa & \mllmLlavaLoraMmstar \\
+& Static LoRA-MoE \cite{chen2024llavamole} & \mllmLlavaStaticVqa & \mllmLlavaStaticGqa & \mllmLlavaStaticTextvqa & \mllmLlavaStaticPope & \mllmLlavaStaticMme & \mllmLlavaStaticSqa & \mllmLlavaStaticMmstar \\
+& EvoMoE-LoRA \cite{jing2026evomoe} & \mllmLlavaEvomoeVqa & \mllmLlavaEvomoeGqa & \mllmLlavaEvomoeTextvqa & \mllmLlavaEvomoePope & \mllmLlavaEvomoeMme & \mllmLlavaEvomoeSqa & \mllmLlavaEvomoeMmstar \\
+& \textbf{OrthoEvo-MoE (Ours)} & \textbf{\mllmLlavaOursVqa} & \textbf{\mllmLlavaOursGqa} & \textbf{\mllmLlavaOursTextvqa} & \textbf{\mllmLlavaOursPope} & \textbf{\mllmLlavaOursMme} & \textbf{\mllmLlavaOursSqa} & \textbf{\mllmLlavaOursMmstar} \\
 \bottomrule
 \end{tabular}%
 }

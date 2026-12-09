@@ -125,7 +125,7 @@ def main() -> None:
     # 3. Real GPU MLLM Benchmark Macros (Tables III & IV) - defaults cleanly to \tbd until GPU runs finish
     for backbone_tag in ("Qwen", "Llava"):
         for method_tag in ("Dense", "Lora", "Static", "Evomoe", "Ours"):
-            for metric_tag in ("Vqa", "Gqa", "Textvqa", "Pope", "Mme", "Mmb", "Mmstar"):
+            for metric_tag in ("Vqa", "Gqa", "Textvqa", "Pope", "Mme", "Sqa", "Mmb", "Mmstar"):
                 val = (
                     mllm.get("main_table", {})
                     .get(backbone_tag, {})

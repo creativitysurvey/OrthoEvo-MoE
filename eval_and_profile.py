@@ -47,6 +47,8 @@ TASK_TO_METRIC_TAG = {
     "mme_perception": "Mme",
     "mmbench_en_dev": "Mmb",
     "mmbench_en_dev_lite": "Mmb",
+    "scienceqa_img": "Sqa",
+    "ai2d": "Ai2d",
     "mmstar": "Mmstar",
 }
 
@@ -242,6 +244,8 @@ def _extract_lmms_task_score(task_name: str, task_dict: Dict) -> Optional[float]
         preferred_keys = [
             "average,none",
             "average",
+            "mmstar_average,none",
+            "overall,none",
             "acc,none",
             "exact_match,none",
             "accuracy,none",
@@ -269,6 +273,13 @@ def _extract_lmms_task_score(task_name: str, task_dict: Dict) -> Optional[float]
         if pk in task_dict and isinstance(task_dict[pk], (int, float)):
             val = float(task_dict[pk])
             return round(val * 100.0 if val <= 1.0 else val, 2)
+
+    if t_lower.startswith("mmstar"):
+        for k, v in task_dict.items():
+            kl = k.lower()
+            if ("average" in kl or "overall" in kl) and "_stderr" not in kl and isinstance(v, (int, float)):
+                val = float(v)
+                return round(val * 100.0 if val <= 1.0 else val, 2)
 
     skip_tokens = ("alias", "_stderr", "yes_ratio", "precision", "recall")
     for k, v in task_dict.items():
@@ -687,7 +698,11 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--adapter_path", type=str, default="none")
     p.add_argument("--eval_backend", type=str, default="lmms_eval", choices=["lmms_eval", "native"])
     p.add_argument("--lmms_model_type", type=str, default="qwen2_vl")
-    p.add_argument("--tasks", type=str, default="vqav2_val,gqa,textvqa_val,pope,mme,mmbench_en_dev,mmstar")
+    p.add_argument(
+        "--tasks",
+        type=str,
+        default="vqav2_val_lite,gqa_lite,textvqa_val_lite,pope,mme,scienceqa_img,mmstar",
+    )
     p.add_argument("--num_gpus", type=int, default=1)
     p.add_argument("--eval_batch_size", type=int, default=1)
     p.add_argument("--max_pixels", type=int, default=401408)

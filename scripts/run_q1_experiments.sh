@@ -18,8 +18,8 @@ HF_CONFIG="${HF_CONFIG:-}"
 MODEL_QWEN="${MODEL_QWEN:-Qwen/Qwen2-VL-2B-Instruct}"
 MODEL_LLAVA="${MODEL_LLAVA:-llava-hf/llava-1.5-7b-hf}"
 EVAL_BACKEND="${EVAL_BACKEND:-lmms_eval}"
-EVAL_TASKS="${EVAL_TASKS:-vqav2_val_lite,gqa,textvqa_val,pope,mme,mmbench_en_dev,mmstar}"
-EVAL_BATCH_SIZE="${EVAL_BATCH_SIZE:-1}"
+EVAL_TASKS="${EVAL_TASKS:-vqav2_val_lite,gqa_lite,textvqa_val_lite,pope,mme,scienceqa_img,mmstar}"
+EVAL_BATCH_SIZE="${EVAL_BATCH_SIZE:-4}"
 
 MAX_SAMPLES="${MAX_SAMPLES:-}"
 MAX_STEPS="${MAX_STEPS:-}"
@@ -115,10 +115,10 @@ if [[ "${SMOKE_TEST}" == "1" ]]; then
     --adapter_path "${SMOKE_DIR}/orthoevo_adapter.pt" \
     --eval_backend "${EVAL_BACKEND}" \
     --lmms_model_type qwen2_vl \
-    --tasks pope \
+    --tasks "${SMOKE_TASKS:-pope}" \
     --num_gpus 1 \
-    --eval_batch_size 1 \
-    --max_eval_samples 32 \
+    --eval_batch_size "${EVAL_BATCH_SIZE}" \
+    --max_eval_samples "${SMOKE_EVAL_SAMPLES:-32}" \
     --eval_output_dir "${SMOKE_DIR}" \
     --bf16 \
     ${LOCAL_FLAG_ARGS[@]+"${LOCAL_FLAG_ARGS[@]}"}
@@ -132,8 +132,12 @@ d = Path(sys.argv[1])
 tm = json.loads((d / "train_metrics.json").read_text())
 em = json.loads((d / "eval_metrics.json").read_text())
 assert len(tm.get("history", [])) >= 1, "Empty train history"
+benchmarks = em.get("benchmarks", {})
 print("[SMOKE PASS] train_summary:", tm.get("summary_metrics"))
-print("[SMOKE PASS] eval_benchmarks:", em.get("benchmarks"), "profiling:", em.get("profiling"))
+print("[SMOKE PASS] eval_benchmarks:", benchmarks, "profiling:", em.get("profiling"))
+if any(v is None for v in benchmarks.values()):
+    raw_keys = {k: list(v.keys()) if isinstance(v, dict) else v for k, v in em.get("raw_results", {}).items()}
+    print("[SMOKE INFO] raw_results keys:", raw_keys)
 PY
   exit 0
 fi
