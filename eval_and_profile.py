@@ -1,5 +1,6 @@
 import argparse
 import functools
+import gc
 import json
 import re
 import time
@@ -497,21 +498,61 @@ def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
     except Exception:
         pass
 
+    results_raw: Dict[str, Dict] = {}
+    out_dir = Path(args.eval_output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    partial_path = out_dir / "eval_partial.json"
+    if args.max_eval_samples is None and partial_path.exists():
+        try:
+            loaded_partial = json.loads(partial_path.read_text(encoding="utf-8"))
+            if isinstance(loaded_partial, dict):
+                results_raw = loaded_partial
+        except Exception:
+            results_raw = {}
+
+    if not (hasattr(lmms_eval, "evaluator") and hasattr(evaluator, "simple_evaluate")):
+        raise RuntimeError("lmms_eval.evaluator.simple_evaluate not found in installed lmms-eval.")
+
+    ran_any_task = False
     t0 = time.time()
     try:
-        eval_kwargs = dict(
-            model=args.lmms_model_type,
-            model_args=model_args,
-            tasks=tasks,
-            batch_size=str(args.eval_batch_size),
-            device="cuda" if torch.cuda.is_available() else "cpu",
-            limit=args.max_eval_samples,
-            log_samples=True,
-        )
-        if hasattr(lmms_eval, "evaluator") and hasattr(evaluator, "simple_evaluate"):
-            raw_res = evaluator.simple_evaluate(**eval_kwargs)
-        else:
-            raise RuntimeError("lmms_eval.evaluator.simple_evaluate not found in installed lmms-eval.")
+        for idx, task_name in enumerate(tasks):
+            if task_name in results_raw and isinstance(results_raw[task_name], dict) and results_raw[task_name]:
+                print(f"[OrthoEvo] Reusing cached task result ({idx + 1}/{len(tasks)}): {task_name}")
+                continue
+
+            if holder.get("model") is not None:
+                holder["model"] = None
+                holder["moe_modules"] = []
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+
+            t_task = time.time()
+            eval_kwargs = dict(
+                model=args.lmms_model_type,
+                model_args=model_args,
+                tasks=[task_name],
+                batch_size=str(args.eval_batch_size),
+                device="cuda" if torch.cuda.is_available() else "cpu",
+                limit=args.max_eval_samples,
+                log_samples=False,
+            )
+            res_t = evaluator.simple_evaluate(**eval_kwargs)
+            ran_any_task = True
+            task_res = res_t.get("results", {}).get(task_name, {})
+            results_raw[task_name] = task_res
+            del res_t
+
+            task_elapsed = time.time() - t_task
+            score_preview = _extract_lmms_task_score(task_name, task_res)
+            tag_preview = TASK_TO_METRIC_TAG.get(task_name, task_name)
+            print(
+                f"[OrthoEvo] Completed task {idx + 1}/{len(tasks)}: "
+                f"{task_name} -> {tag_preview}={score_preview} ({task_elapsed:.1f}s)"
+            )
+            if args.max_eval_samples is None:
+                partial_path.write_text(json.dumps(results_raw, indent=2, default=str), encoding="utf-8")
     finally:
         for mod_obj, fn_name, orig_fn in reversed(ds_patches):
             setattr(mod_obj, fn_name, orig_fn)
@@ -521,7 +562,7 @@ def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
             elif attr in cls_obj.__dict__:
                 delattr(cls_obj, attr)
 
-    if has_adapter and not holder["moe_modules"]:
+    if has_adapter and ran_any_task and not holder["moe_modules"]:
         raise RuntimeError(
             "OrthoEvo adapter hook was not triggered during lmms-eval model loading! "
             f"Verify lmms_model_type={args.lmms_model_type} uses transformers from_pretrained."
@@ -544,12 +585,12 @@ def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
         except Exception as exc:
             print(f"[OrthoEvo] Skipped optional post-eval throughput/diagnostics probe: {exc}")
 
-    moe_config = dict(holder["moe_config"])
+    moe_config = dict(holder.get("moe_config", {}))
     holder.clear()
+    gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
 
-    results_raw = raw_res.get("results", {})
     benchmarks: Dict[str, Optional[float]] = {}
     for task_name in tasks:
         metric_tag = TASK_TO_METRIC_TAG.get(task_name, task_name)
@@ -684,6 +725,9 @@ def run_gpu_eval_mode(args: argparse.Namespace) -> None:
 
     out_path = out_dir / "eval_metrics.json"
     out_path.write_text(json.dumps(metrics, indent=2, default=str), encoding="utf-8")
+    partial_path = out_dir / "eval_partial.json"
+    if partial_path.exists():
+        partial_path.unlink()
     print(f"Saved GPU evaluation metrics to {out_path}")
 
 
