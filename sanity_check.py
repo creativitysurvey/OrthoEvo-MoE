@@ -12,11 +12,13 @@ from orthoevo_moe import (
     OrthoEvoLoRAMoELinear,
     StandardLoRALinear,
     collect_moe_losses,
+    compute_model_ortho_loss,
     inject_orthoevo_lora_moe,
     load_orthoevo_adapter,
     save_orthoevo_adapter,
     set_moe_aux_grad_scale,
     set_moe_collect_diagnostics,
+    set_moe_ortho_in_forward,
     set_moe_stage,
     step_progressive_evolution,
 )
@@ -430,6 +432,7 @@ def test_gradient_checkpointing_loss_parity():
             )
             m_ckpt.load_state_dict(m_ref.state_dict())
             set_moe_aux_grad_scale(ckpt_mods, alpha_aux / float(len(ckpt_mods) * grad_accum))
+            set_moe_ortho_in_forward(ckpt_mods, False)
 
             m_ref.train()
             m_ckpt.train()
@@ -449,14 +452,18 @@ def test_gradient_checkpointing_loss_parity():
                 with ModalityMaskContext.use(mask_b):
                     y_ref = m_ref(x_b)
                     ref_losses = collect_moe_losses(ref_mods)
-                    total_ref = y_ref.pow(2).mean() + alpha_aux * ref_losses["l_aux"] + lambda_ortho * ref_losses["l_ortho"]
+                    total_ref = y_ref.pow(2).mean() + alpha_aux * ref_losses["l_aux"] + lambda_ortho * ref_losses["l_ortho_sum"]
                     (total_ref / grad_accum).backward()
 
                     y_ckpt = m_ckpt(x_b)
                     ckpt_losses = collect_moe_losses(ckpt_mods)
-                    assert ckpt_losses["l_ortho"].requires_grad, "l_ortho must stay differentiable under checkpointing"
-                    total_ckpt = y_ckpt.pow(2).mean() + lambda_ortho * ckpt_losses["l_ortho"]
-                    (total_ckpt / grad_accum).backward()
+                    assert not ckpt_losses["l_ortho"].requires_grad, "Forward l_ortho should be disabled when compute_ortho_in_forward=False"
+                    (y_ckpt.pow(2).mean() / grad_accum).backward()
+
+            ortho_once = compute_model_ortho_loss(ckpt_mods, include_diagnostics=False)
+            assert abs(ortho_once["l_ortho_sum"].item() - len(ckpt_mods) * ortho_once["l_ortho"].item()) < 1e-5
+            assert ortho_once["l_ortho_sum"].requires_grad
+            (lambda_ortho * ortho_once["l_ortho_sum"]).backward()
 
             # Check non-zero gradients on evolved A (L_ortho), routers (L_aux), & seed B (L_task)
             assert ckpt_mods[0].vision_experts[1].A.grad is not None and ckpt_mods[0].vision_experts[1].A.grad.abs().max() > 0
@@ -476,6 +483,13 @@ def test_gradient_checkpointing_loss_parity():
             assert max_grad_diff < 1e-5, (
                 f"Grad parity mismatch (stage={stage}, use_reentrant={use_reentrant}): max_diff={max_grad_diff}"
             )
+
+            # Also confirm legacy compute_ortho_in_forward=True keeps l_ortho differentiable under checkpointing
+            set_moe_ortho_in_forward(ckpt_mods, True)
+            with ModalityMaskContext.use(micro_batches[0][1]):
+                _ = m_ckpt(micro_batches[0][0])
+                legacy_losses = collect_moe_losses(ckpt_mods)
+                assert legacy_losses["l_ortho"].requires_grad and legacy_losses["l_ortho_sum"].requires_grad
 
     print("[PASS] Check 7: Gradient checkpointing exact parity for L_task + L_aux + L_ortho (Stages 1 & 2, use_reentrant F/T)")
 

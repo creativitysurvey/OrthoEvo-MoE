@@ -32,6 +32,8 @@ BATCH_SIZE_QWEN="${BATCH_SIZE_QWEN:-4}"
 GRAD_ACCUM_QWEN="${GRAD_ACCUM_QWEN:-4}"
 BATCH_SIZE_LLAVA="${BATCH_SIZE_LLAVA:-4}"
 GRAD_ACCUM_LLAVA="${GRAD_ACCUM_LLAVA:-4}"
+ALPHA_AUX="${ALPHA_AUX:-0.01}"
+LAMBDA_ORTHO="${LAMBDA_ORTHO:-2.0}"
 
 SEEDS_STR="${SEEDS_STR:-42 43 44}"
 QWEN_MODES_STR="${QWEN_MODES_STR:-dense_lora static_moe_lora evomoe_lora orthoevo_no_ortho orthoevo_hard_only orthoevo_no_evo orthoevo_full}"
@@ -92,8 +94,8 @@ if [[ "${SMOKE_TEST}" == "1" ]]; then
     --num_vision_experts 4 \
     --num_text_experts 4 \
     --top_k 2 \
-    --alpha_aux 0.01 \
-    --lambda_ortho 0.05 \
+    --alpha_aux "${ALPHA_AUX}" \
+    --lambda_ortho "${LAMBDA_ORTHO}" \
     --beta_min 0.70 \
     --beta_max 0.89 \
     --evo_ratio 0.20 \
@@ -248,9 +250,8 @@ run_single_job() {
     local MODEL="${J1}" TAG="${J2}" LMMS_TYPE="${J3}" MODE="${J4}" SEED="${J5}" OUT_DIR="${J6}" BS="${J7}" ACCUM="${J8}"
     local LOG_FILE="logs/${TAG}_${MODE}_seed${SEED}.log"
     echo "[GPU ${GPU_ID}] Starting train+eval: ${TAG} | mode=${MODE} | seed=${SEED} -> ${LOG_FILE}"
-    {
-      echo "=== Training ${TAG} | mode=${MODE} | seed=${SEED} | GPU=${GPU_ID} ==="
-      CUDA_VISIBLE_DEVICES="${GPU_ID}" python3 train_mllm_orthoevo.py \
+    echo "=== Training ${TAG} | mode=${MODE} | seed=${SEED} | GPU=${GPU_ID} ===" > "${LOG_FILE}"
+    if ! CUDA_VISIBLE_DEVICES="${GPU_ID}" python3 train_mllm_orthoevo.py \
         --model_name_or_path "${MODEL}" \
         --output_dir "${OUT_DIR}" \
         --ablation_mode "${MODE}" \
@@ -258,8 +259,8 @@ run_single_job() {
         --num_vision_experts 4 \
         --num_text_experts 4 \
         --top_k 2 \
-        --alpha_aux 0.01 \
-        --lambda_ortho 0.05 \
+        --alpha_aux "${ALPHA_AUX}" \
+        --lambda_ortho "${LAMBDA_ORTHO}" \
         --beta_min 0.70 \
         --beta_max 0.89 \
         --evo_ratio 0.20 \
@@ -270,11 +271,21 @@ run_single_job() {
         --grad_checkpointing \
         --skip_if_done \
         "${DATA_ARGS[@]}" \
-        ${EXTRA_TRAIN_ARGS[@]+"${EXTRA_TRAIN_ARGS[@]}"}
+        ${EXTRA_TRAIN_ARGS[@]+"${EXTRA_TRAIN_ARGS[@]}"} >> "${LOG_FILE}" 2>&1; then
+      echo "[GPU ${GPU_ID}] FAILED train: ${TAG} | mode=${MODE} | seed=${SEED} (see ${LOG_FILE})"
+      echo "${JOB_LINE}" >> "${FAIL_LOG}"
+      return 1
+    fi
 
-      if [[ ! -f "${OUT_DIR}/eval_metrics.json" ]]; then
-        echo "=== Evaluating ${TAG} | mode=${MODE} | seed=${SEED} | GPU=${GPU_ID} ==="
-        CUDA_VISIBLE_DEVICES="${GPU_ID}" python3 eval_and_profile.py \
+    if [[ ! -f "${OUT_DIR}/orthoevo_adapter.pt" ]]; then
+      echo "[GPU ${GPU_ID}] FAILED train (missing adapter checkpoint): ${TAG} | mode=${MODE} | seed=${SEED} (see ${LOG_FILE})"
+      echo "${JOB_LINE}" >> "${FAIL_LOG}"
+      return 1
+    fi
+
+    if [[ ! -f "${OUT_DIR}/eval_metrics.json" ]]; then
+      echo "=== Evaluating ${TAG} | mode=${MODE} | seed=${SEED} | GPU=${GPU_ID} ===" >> "${LOG_FILE}"
+      if ! CUDA_VISIBLE_DEVICES="${GPU_ID}" python3 eval_and_profile.py \
           --mode gpu_eval \
           --model_name_or_path "${MODEL}" \
           --adapter_path "${OUT_DIR}/orthoevo_adapter.pt" \
@@ -284,13 +295,12 @@ run_single_job() {
           --num_gpus 1 \
           --eval_batch_size "${EVAL_BATCH_SIZE}" \
           --eval_output_dir "${OUT_DIR}" \
-          --bf16 ${EXTRA_EVAL_ARGS[@]+"${EXTRA_EVAL_ARGS[@]}"}
+          --bf16 ${EXTRA_EVAL_ARGS[@]+"${EXTRA_EVAL_ARGS[@]}"} >> "${LOG_FILE}" 2>&1; then
+        echo "[GPU ${GPU_ID}] FAILED eval: ${TAG} | mode=${MODE} | seed=${SEED} (see ${LOG_FILE})"
+        echo "${JOB_LINE}" >> "${FAIL_LOG}"
+        return 1
       fi
-    } > "${LOG_FILE}" 2>&1 || {
-      echo "[GPU ${GPU_ID}] FAILED train+eval: ${TAG} | mode=${MODE} | seed=${SEED} (see ${LOG_FILE})"
-      echo "${JOB_LINE}" >> "${FAIL_LOG}"
-      return 1
-    }
+    fi
     echo "[GPU ${GPU_ID}] Finished train+eval: ${TAG} | mode=${MODE} | seed=${SEED}"
   fi
 }

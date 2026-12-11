@@ -14,9 +14,11 @@ from torch.utils.data import DataLoader, Dataset
 from orthoevo_moe import (
     ModalityMaskContext,
     collect_moe_losses,
+    compute_model_ortho_loss,
     inject_orthoevo_lora_moe,
     save_orthoevo_adapter,
     set_moe_aux_grad_scale,
+    set_moe_ortho_in_forward,
     set_moe_stage,
     step_progressive_evolution,
 )
@@ -693,7 +695,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--num_text_experts", type=int, default=4)
     p.add_argument("--top_k", type=int, default=2)
     p.add_argument("--alpha_aux", type=float, default=0.01)
-    p.add_argument("--lambda_ortho", type=float, default=0.05)
+    p.add_argument(
+        "--lambda_ortho",
+        type=float,
+        default=2.0,
+        help="Depth-invariant per-layer orthogonal penalty weight applied to sum_l L_ortho^(l)",
+    )
     p.add_argument("--beta_min", type=float, default=0.70)
     p.add_argument("--beta_max", type=float, default=0.89)
     p.add_argument("--evo_ratio", type=float, default=0.20, help="Fraction of steps in Stage 1 dual-seed evolution")
@@ -761,6 +768,8 @@ def main():
         stratified_beta=True,
         training_stage=init_stage,
     )
+    if not cfg["single_lora"]:
+        set_moe_ortho_in_forward(moe_modules, False)
 
     grad_ckpt_active = False
     if args.grad_checkpointing and hasattr(model, "gradient_checkpointing_enable"):
@@ -844,6 +853,18 @@ def main():
 
     def _finish_opt_step(loss_task_val: float, moe_scalars: Dict[str, float]) -> None:
         nonlocal opt_step
+        next_step = opt_step + 1
+        should_log = (next_step % args.log_every == 0) or (next_step == total_opt_steps)
+        if not cfg["single_lora"]:
+            if cfg["lambda_ortho"] > 0:
+                ortho_stats = compute_model_ortho_loss(moe_modules, include_diagnostics=False)
+                (cfg["lambda_ortho"] * ortho_stats["l_ortho_sum"]).backward()
+                moe_scalars["l_ortho"] = float(ortho_stats["l_ortho"].detach().item())
+            elif should_log:
+                with torch.no_grad():
+                    ortho_stats = compute_model_ortho_loss(moe_modules, include_diagnostics=False)
+                    moe_scalars["l_ortho"] = float(ortho_stats["l_ortho"].item())
+
         torch.nn.utils.clip_grad_norm_(trainable_params, 1.0)
         optimizer.step()
         scheduler.step()
@@ -852,7 +873,7 @@ def main():
             step_progressive_evolution(moe_modules)
         opt_step += 1
 
-        if opt_step % args.log_every == 0 or opt_step == total_opt_steps:
+        if should_log:
             elapsed = time.time() - t_start
             peak_vram_gb = torch.cuda.max_memory_allocated(device) / (1024 ** 3) if use_cuda else 0.0
             rec = {
@@ -892,8 +913,6 @@ def main():
                 loss_total = loss_task
                 if (not grad_ckpt_active) and moe_stats["l_aux"].requires_grad and cfg["alpha_aux"] > 0:
                     loss_total = loss_total + cfg["alpha_aux"] * moe_stats["l_aux"].to(loss_task.device)
-                if moe_stats["l_ortho"].requires_grad and cfg["lambda_ortho"] > 0:
-                    loss_total = loss_total + cfg["lambda_ortho"] * moe_stats["l_ortho"].to(loss_task.device)
 
                 (loss_total / args.grad_accum_steps).backward()
             pending_micro += 1
@@ -932,14 +951,12 @@ def main():
 
     last_rec = history[-1] if history else {}
     final_effective_rank = last_rec.get("effective_rank", 0.0)
-    with torch.no_grad():
-        eranks = [
-            float(m.compute_orthogonal_penalty(include_diagnostics=True)["effective_rank"].item())
-            for m in moe_modules
-            if hasattr(m, "compute_orthogonal_penalty")
-        ]
-    if eranks:
-        final_effective_rank = round(sum(eranks) / len(eranks), 2)
+    final_l_ortho = last_rec.get("l_ortho", 0.0)
+    if not cfg["single_lora"]:
+        with torch.no_grad():
+            final_ortho_stats = compute_model_ortho_loss(moe_modules, include_diagnostics=True)
+        final_effective_rank = round(float(final_ortho_stats["effective_rank"].item()), 2)
+        final_l_ortho = round(float(final_ortho_stats["l_ortho"].item()), 5)
 
     wall_s = max(time.time() - t_start, 1e-6)
     meta = {
@@ -948,10 +965,11 @@ def main():
         "num_train_samples": len(dataset),
         "ablation_cfg": cfg,
         "moe_config": moe_config,
+        "ortho_loss_reduction": "layer_sum",
         "param_summary": param_summary,
         "summary_metrics": {
             "final_loss_task": last_rec.get("loss_task"),
-            "final_l_ortho": last_rec.get("l_ortho"),
+            "final_l_ortho": final_l_ortho,
             "final_H_v_norm": last_rec.get("H_v_norm"),
             "final_H_t_norm": last_rec.get("H_t_norm"),
             "final_effective_rank": final_effective_rank,

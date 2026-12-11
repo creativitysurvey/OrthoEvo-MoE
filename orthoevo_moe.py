@@ -273,6 +273,7 @@ class OrthoEvoLoRAMoELinear(nn.Module):
             self.shared_expert.to(device=target_device)
 
         self.collect_diagnostics: bool = True
+        self.compute_ortho_in_forward: bool = True
         self.aux_grad_scale: float = 0.0
         self.last_aux_dict: Dict[str, torch.Tensor] = {}
 
@@ -598,7 +599,19 @@ class OrthoEvoLoRAMoELinear(nn.Module):
                 and aux_stats["l_aux"].requires_grad
             ):
                 out = _AuxLossGradInjector.apply(out, aux_stats["l_aux"], self.aux_grad_scale)
-            ortho_stats = self.compute_orthogonal_penalty()
+            if self.compute_ortho_in_forward:
+                ortho_stats = self.compute_orthogonal_penalty()
+            else:
+                zero = torch.tensor(0.0, device=x.device)
+                ortho_stats = {
+                    "l_ortho": zero,
+                    "l_ortho_v": zero,
+                    "l_ortho_t": zero,
+                    "intra_overlap": zero,
+                    "inter_overlap": zero,
+                    "min_eig_pool": zero,
+                    "effective_rank": zero,
+                }
             if self.training:
                 active_stats = {
                     "active_min_eig": torch.tensor(0.0, device=x.device),
@@ -726,6 +739,7 @@ def collect_moe_losses(moe_modules: List[nn.Module]) -> Dict[str, torch.Tensor]:
         return {
             "l_aux": zero,
             "l_ortho": zero,
+            "l_ortho_sum": zero,
             "H_v_norm": zero,
             "H_t_norm": zero,
             "effective_rank": zero,
@@ -739,10 +753,13 @@ def collect_moe_losses(moe_modules: List[nn.Module]) -> Dict[str, torch.Tensor]:
     for k in keys_all:
         vals = [d[k].to(dev) for d in sample_dicts if k in d]
         aggregated[k] = torch.stack(vals).mean()
+        if k == "l_ortho":
+            aggregated["l_ortho_sum"] = torch.stack(vals).sum()
 
     if torch.is_grad_enabled() and any(
         isinstance(m, OrthoEvoLoRAMoELinear)
         and m.training
+        and getattr(m, "compute_ortho_in_forward", True)
         and not m.last_aux_dict.get("l_ortho", torch.tensor(0.0)).requires_grad
         for m in moe_modules
     ):
@@ -752,9 +769,47 @@ def collect_moe_losses(moe_modules: List[nn.Module]) -> Dict[str, torch.Tensor]:
             if isinstance(m, OrthoEvoLoRAMoELinear)
         ]
         if live_ortho:
-            aggregated["l_ortho"] = torch.stack(live_ortho).mean()
+            stacked_ortho = torch.stack(live_ortho)
+            aggregated["l_ortho"] = stacked_ortho.mean()
+            aggregated["l_ortho_sum"] = stacked_ortho.sum()
 
     return aggregated
+
+
+def compute_model_ortho_loss(
+    moe_modules: List[nn.Module], include_diagnostics: bool = False
+) -> Dict[str, torch.Tensor]:
+    """Compute unified Gram orthogonality loss summed across layers (l_ortho_sum) and layer-averaged (l_ortho)."""
+    if not moe_modules:
+        raise ValueError("moe_modules cannot be empty")
+
+    dev = next(moe_modules[0].parameters()).device
+    ortho_mods = [m for m in moe_modules if isinstance(m, OrthoEvoLoRAMoELinear)]
+    if not ortho_mods:
+        zero = torch.tensor(0.0, device=dev)
+        return {
+            "l_ortho": zero,
+            "l_ortho_sum": zero,
+            "l_ortho_v": zero,
+            "l_ortho_t": zero,
+            "intra_overlap": zero,
+            "inter_overlap": zero,
+            "min_eig_pool": zero,
+            "effective_rank": zero,
+        }
+
+    per_layer = [m.compute_orthogonal_penalty(include_diagnostics=include_diagnostics) for m in ortho_mods]
+    l_orthos = torch.stack([d["l_ortho"].to(dev) for d in per_layer])
+    return {
+        "l_ortho": l_orthos.mean(),
+        "l_ortho_sum": l_orthos.sum(),
+        "l_ortho_v": torch.stack([d["l_ortho_v"].to(dev) for d in per_layer]).mean(),
+        "l_ortho_t": torch.stack([d["l_ortho_t"].to(dev) for d in per_layer]).mean(),
+        "intra_overlap": torch.stack([d["intra_overlap"].to(dev) for d in per_layer]).mean(),
+        "inter_overlap": torch.stack([d["inter_overlap"].to(dev) for d in per_layer]).mean(),
+        "min_eig_pool": torch.stack([d["min_eig_pool"].to(dev) for d in per_layer]).min(),
+        "effective_rank": torch.stack([d["effective_rank"].to(dev) for d in per_layer]).mean(),
+    }
 
 
 def set_moe_stage(moe_modules: List[nn.Module], stage: int) -> None:
@@ -773,6 +828,12 @@ def set_moe_collect_diagnostics(moe_modules: List[nn.Module], enabled: bool) -> 
             m.collect_diagnostics = enabled
         if not enabled and hasattr(m, "last_aux_dict"):
             m.last_aux_dict = {}
+
+
+def set_moe_ortho_in_forward(moe_modules: List[nn.Module], enabled: bool) -> None:
+    for m in moe_modules:
+        if hasattr(m, "compute_ortho_in_forward"):
+            m.compute_ortho_in_forward = bool(enabled)
 
 
 def set_moe_aux_grad_scale(moe_modules: List[nn.Module], scale: float) -> None:
