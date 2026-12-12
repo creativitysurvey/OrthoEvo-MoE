@@ -153,19 +153,22 @@ class HybridModalityRouter(nn.Module):
             cache = self._eval_cache
             if cache is None or cache[0] != in_dtype or cache[1] != in_device:
                 if self.router_type in ("hard_only", "hybrid"):
-                    rv_w = self.router_v.weight.detach().to(dtype=in_dtype, device=in_device)
-                    rt_w = self.router_t.weight.detach().to(dtype=in_dtype, device=in_device)
-                    sg_w = (
-                        self.shared_gate.weight.detach().to(dtype=in_dtype, device=in_device)
-                        if self.shared_gate is not None
-                        else None
-                    )
-                    sg_b = (
-                        self.shared_gate.bias.detach().to(dtype=in_dtype, device=in_device)
-                        if (self.shared_gate is not None and self.shared_gate.bias is not None)
-                        else None
-                    )
-                    cache = (in_dtype, in_device, rv_w, rt_w, sg_w, sg_b)
+                    rv_w = self.router_v.weight.detach()
+                    rt_w = self.router_t.weight.detach()
+                    if self.shared_gate is not None:
+                        sg_w = self.shared_gate.weight.detach()
+                        fused_w = torch.cat([rv_w, rt_w, sg_w], dim=0).to(dtype=in_dtype, device=in_device)
+                        if self.shared_gate.bias is not None:
+                            fused_b = fused_w.new_zeros((self.num_experts + 1,))
+                            fused_b[-1] = (
+                                self.shared_gate.bias.detach().to(dtype=in_dtype, device=in_device).reshape(-1)[0]
+                            )
+                        else:
+                            fused_b = None
+                    else:
+                        fused_w = torch.cat([rv_w, rt_w], dim=0).to(dtype=in_dtype, device=in_device)
+                        fused_b = None
+                    cache = (in_dtype, in_device, fused_w, fused_b)
                 elif self.router_type == "dtr":
                     wg_w = self.wg.weight.detach().to(dtype=in_dtype, device=in_device)
                     hg_dtype = next(self.hyper_gate.parameters()).dtype
@@ -176,17 +179,18 @@ class HybridModalityRouter(nn.Module):
                 self._eval_cache = cache
 
             if self.router_type in ("hard_only", "hybrid"):
-                _, _, rv_w, rt_w, sg_w, sg_b = cache
-                logits_v = F.linear(x_flat, rv_w).float() / self.tau
-                logits_t = F.linear(x_flat, rt_w).float() / self.tau
+                _, _, fused_w, fused_b = cache
+                out_r = F.linear(x_flat, fused_w, fused_b).float()
+                logits_v = out_r[:, : self.num_vision_experts] / self.tau
+                logits_t = out_r[:, self.num_vision_experts : self.num_experts] / self.tau
                 vis_f = (modality_mask == 0).unsqueeze(-1).float()
                 txt_f = 1.0 - vis_f
                 probs_v = F.softmax(logits_v, dim=-1) * vis_f
                 probs_t = F.softmax(logits_t, dim=-1) * txt_f
                 probs = torch.cat([probs_v, probs_t], dim=-1)
                 g_shared = (
-                    torch.sigmoid(F.linear(x_flat, sg_w, sg_b).float())
-                    if sg_w is not None
+                    torch.sigmoid(out_r[:, self.num_experts :])
+                    if self.shared_gate is not None
                     else None
                 )
                 return probs, g_shared
@@ -653,9 +657,92 @@ class OrthoEvoLoRAMoELinear(nn.Module):
             "active_effective_rank": torch.stack(eranks).mean(),
         }
 
+    def _get_eval_cache(self, in_dtype: torch.dtype, device: torch.device) -> Tuple:
+        cache = self._eval_cache
+        if cache is not None and cache[0] == in_dtype and cache[1] == device:
+            return cache
+
+        all_experts = list(self.vision_experts) + list(self.text_experts)
+        has_s = bool(self.use_shared_expert and self.shared_expert is not None)
+        all_fused = all_experts + ([self.shared_expert] if has_s else [])
+        scaling = float(self.lora_alpha) / float(self.rank)
+
+        A_all = torch.cat([e.A.detach() for e in all_fused], dim=0).to(dtype=in_dtype, device=device)
+        B_all_scaled = (torch.cat([e.B.detach() for e in all_fused], dim=1) * scaling).to(
+            dtype=in_dtype, device=device
+        )
+
+        txt_bundle = None
+        if self.router_type in ("hard_only", "hybrid"):
+            rt_w = self.router.router_t.weight.detach()
+            txt_experts = list(self.text_experts)
+            if has_s and self.router.shared_gate is not None:
+                sg_w = self.router.shared_gate.weight.detach()
+                txt_router_w = torch.cat([rt_w, sg_w], dim=0).to(dtype=in_dtype, device=device)
+                if self.router.shared_gate.bias is not None:
+                    txt_router_b = txt_router_w.new_zeros((self.num_text_experts + 1,))
+                    txt_router_b[-1] = (
+                        self.router.shared_gate.bias.detach().to(dtype=in_dtype, device=device).reshape(-1)[0]
+                    )
+                else:
+                    txt_router_b = None
+                txt_fused = txt_experts + [self.shared_expert]
+            else:
+                txt_router_w = rt_w.to(dtype=in_dtype, device=device)
+                txt_router_b = None
+                txt_fused = txt_experts
+
+            A_txt = torch.cat([e.A.detach() for e in txt_fused], dim=0).to(dtype=in_dtype, device=device)
+            B_txt_scaled = (torch.cat([e.B.detach() for e in txt_fused], dim=1) * scaling).to(
+                dtype=in_dtype, device=device
+            )
+            txt_bundle = (txt_router_w, txt_router_b, A_txt, B_txt_scaled)
+
+        cache = (in_dtype, device, A_all, B_all_scaled, has_s, txt_bundle)
+        self._eval_cache = cache
+        return cache
+
     def forward(
         self, x: torch.Tensor, modality_mask: Optional[torch.Tensor] = None
     ) -> torch.Tensor:
+        is_eval_infer = (not self.training) and (not torch.is_grad_enabled())
+        if is_eval_infer:
+            ctx_mask = modality_mask if modality_mask is not None else ModalityMaskContext.get()
+            if (
+                (not self.collect_diagnostics)
+                and self.router_type in ("hard_only", "hybrid")
+                and x.dim() == 3
+                and x.size(1) == 1
+                and (ctx_mask is None or ctx_mask.dim() == 2)
+            ):
+                base_out = self.base_layer(x)
+                x_flat = x.reshape(-1, self.d_in)
+                T = x_flat.size(0)
+                r = self.rank
+                N_T = self.num_text_experts
+                in_dtype = x_flat.dtype
+
+                _, _, _, _, has_s, txt_bundle = self._get_eval_cache(in_dtype, x_flat.device)
+                txt_router_w, txt_router_b, A_txt, B_txt_scaled = txt_bundle
+                r_out = F.linear(x_flat, txt_router_w, txt_router_b).float()
+                probs_t = F.softmax(r_out[:, :N_T] / self.router.tau, dim=-1)
+                topk_probs, topk_idx = torch.topk(probs_t, k=self.top_k, dim=-1)
+                topk_probs = topk_probs / (topk_probs.sum(dim=-1, keepdim=True) + self.eps)
+
+                n_txt_fused = N_T + (1 if has_s else 0)
+                w_txt = x_flat.new_zeros((T, n_txt_fused), dtype=topk_probs.dtype)
+                if has_s:
+                    w_txt[:, :N_T].scatter_add_(1, topk_idx, topk_probs)
+                    w_txt[:, N_T:] = torch.sigmoid(r_out[:, N_T:])
+                else:
+                    w_txt.scatter_add_(1, topk_idx, topk_probs)
+
+                h_txt = F.linear(x_flat, A_txt).view(T, n_txt_fused, r)
+                h_w = (h_txt * w_txt.to(dtype=in_dtype).unsqueeze(-1)).reshape(T, n_txt_fused * r)
+                delta = F.linear(h_w, B_txt_scaled).to(dtype=base_out.dtype)
+                self.last_aux_dict = {}
+                return base_out + delta.reshape_as(base_out)
+
         base_out = self.base_layer(x)
         resolved_mask = self._resolve_modality_mask(x, modality_mask)
 
@@ -670,25 +757,18 @@ class OrthoEvoLoRAMoELinear(nn.Module):
         probs, g_shared = self.router(x_flat, m_flat)
         topk_probs, topk_indices = self._select_topk(probs, m_flat)
 
-        if (not self.training) and (not torch.is_grad_enabled()):
-            cache = self._eval_cache
-            if cache is None or cache[0] != in_dtype or cache[1] != x_flat.device:
-                all_experts = list(self.vision_experts) + list(self.text_experts)
-                A_all = torch.cat([e.A.detach() for e in all_experts], dim=0).to(
-                    dtype=in_dtype, device=x_flat.device
-                )
-                scaling = float(self.lora_alpha) / float(r)
-                B_all_scaled = (
-                    torch.cat([e.B.detach() for e in all_experts], dim=1) * scaling
-                ).to(dtype=in_dtype, device=x_flat.device)
-                cache = (in_dtype, x_flat.device, A_all, B_all_scaled)
-                self._eval_cache = cache
-            A_all = cache[2]
-            B_all_scaled = cache[3]
-            h_all = F.linear(x_flat, A_all).view(T, N, r)
-            w_mat = x_flat.new_zeros((T, N), dtype=topk_probs.dtype)
-            w_mat.scatter_add_(1, topk_indices, topk_probs)
-            h_weighted = (h_all * w_mat.to(dtype=in_dtype).unsqueeze(-1)).reshape(T, N * r)
+        if is_eval_infer:
+            _, _, A_all, B_all_scaled, has_s, _ = self._get_eval_cache(in_dtype, x_flat.device)
+            n_fused = N + (1 if has_s else 0)
+            h_all = F.linear(x_flat, A_all).view(T, n_fused, r)
+            w_mat = x_flat.new_zeros((T, n_fused), dtype=topk_probs.dtype)
+            if has_s:
+                w_mat[:, :N].scatter_add_(1, topk_indices, topk_probs)
+                if g_shared is not None:
+                    w_mat[:, N:] = g_shared.to(dtype=topk_probs.dtype)
+            else:
+                w_mat.scatter_add_(1, topk_indices, topk_probs)
+            h_weighted = (h_all * w_mat.to(dtype=in_dtype).unsqueeze(-1)).reshape(T, n_fused * r)
             delta = F.linear(h_weighted, B_all_scaled).to(dtype=base_out.dtype)
         else:
             all_experts = list(self.vision_experts) + list(self.text_experts)
@@ -715,9 +795,9 @@ class OrthoEvoLoRAMoELinear(nn.Module):
             scaling = float(self.lora_alpha) / float(r)
             delta = (F.linear(h_weighted, B_all) * scaling).to(dtype=base_out.dtype)
 
-        if self.use_shared_expert and self.shared_expert is not None and g_shared is not None:
-            shared_out = self.shared_expert(x_flat)
-            delta = delta + (g_shared.to(dtype=shared_out.dtype) * shared_out).to(dtype=delta.dtype)
+            if self.use_shared_expert and self.shared_expert is not None and g_shared is not None:
+                shared_out = self.shared_expert(x_flat)
+                delta = delta + (g_shared.to(dtype=shared_out.dtype) * shared_out).to(dtype=delta.dtype)
 
         out = base_out + delta.reshape_as(base_out)
 

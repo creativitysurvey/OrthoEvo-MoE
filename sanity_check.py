@@ -359,17 +359,29 @@ def test_gpu_readiness_and_adapter_roundtrip():
         assert (y_dst - y_fast).abs().max().item() < 1e-6
         assert dst_mods[0].last_aux_dict == {}
 
-        # 3c. Eval cache hit + invalidation on .train(True) for OrthoEvoLoRAMoELinear & StandardLoRALinear
+        # 3c. Eval cache hit + KV-cache seq_len=1 fast-path parity + invalidation on .train(True)
         moe_layer = dst_mods[0]
         assert moe_layer._eval_cache is not None and moe_layer.router._eval_cache is not None
-        assert moe_layer.shared_expert._eval_cache is not None
         with torch.no_grad(), ModalityMaskContext.use(mask_test):
             y_cached_2 = m_dst(x_test)
         assert (y_fast - y_cached_2).abs().max().item() < 1e-6
 
+        x_kv_test = torch.randn(2, 1, 64)
+        set_moe_collect_diagnostics(dst_mods, True)
+        with torch.no_grad(), ModalityMaskContext.use(mask_test):
+            y_kv_ref = m_dst(x_kv_test)
+        set_moe_collect_diagnostics(dst_mods, False)
+        with torch.no_grad(), ModalityMaskContext.use(mask_test):
+            y_kv_fast = m_dst(x_kv_test)
+        assert (y_kv_ref - y_kv_fast).abs().max().item() < 1e-5, (
+            f"KV-cache text fast path mismatch: max_diff={(y_kv_ref - y_kv_fast).abs().max().item()}"
+        )
+        with torch.no_grad():
+            y_kv_no_ctx = m_dst(x_kv_test)
+        assert (y_kv_ref - y_kv_no_ctx).abs().max().item() < 1e-5
+
         m_dst.train(True)
         assert moe_layer._eval_cache is None and moe_layer.router._eval_cache is None
-        assert moe_layer.shared_expert._eval_cache is None
         with torch.no_grad():
             moe_layer.shared_expert.B.add_(0.25)
         m_dst.eval()
