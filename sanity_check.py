@@ -359,6 +359,40 @@ def test_gpu_readiness_and_adapter_roundtrip():
         assert (y_dst - y_fast).abs().max().item() < 1e-6
         assert dst_mods[0].last_aux_dict == {}
 
+        # 3c. Eval cache hit + invalidation on .train(True) for OrthoEvoLoRAMoELinear & StandardLoRALinear
+        moe_layer = dst_mods[0]
+        assert moe_layer._eval_cache is not None and moe_layer.router._eval_cache is not None
+        assert moe_layer.shared_expert._eval_cache is not None
+        with torch.no_grad(), ModalityMaskContext.use(mask_test):
+            y_cached_2 = m_dst(x_test)
+        assert (y_fast - y_cached_2).abs().max().item() < 1e-6
+
+        m_dst.train(True)
+        assert moe_layer._eval_cache is None and moe_layer.router._eval_cache is None
+        assert moe_layer.shared_expert._eval_cache is None
+        with torch.no_grad():
+            moe_layer.shared_expert.B.add_(0.25)
+        m_dst.eval()
+        with torch.no_grad(), ModalityMaskContext.use(mask_test):
+            y_after_update = m_dst(x_test)
+        assert (y_after_update - y_cached_2).abs().max().item() > 1e-3, "Eval cache was not invalidated after train update"
+
+    m_single.eval()
+    with torch.no_grad():
+        x_s = torch.randn(2, 6, 64)
+        single_mods[0].expert.B.normal_(0.0, 0.05)
+        y_s1 = m_single(x_s)
+        assert single_mods[0].expert._eval_cache is not None
+        y_s2 = m_single(x_s)
+        assert (y_s1 - y_s2).abs().max().item() < 1e-6
+        m_single.train(True)
+        assert single_mods[0].expert._eval_cache is None
+        with torch.no_grad():
+            single_mods[0].expert.B.add_(0.25)
+        m_single.eval()
+        y_s3 = m_single(x_s)
+        assert (y_s3 - y_s1).abs().max().item() > 1e-3
+
     print("[PASS] Check 6: GPU bfloat16, vision exclusion, LLaVA/beam expansion, single_lora, & adapter roundtrip")
 
 

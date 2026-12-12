@@ -51,8 +51,29 @@ class OrthoEvoLoRAExpert(nn.Module):
         self.A = nn.Parameter(torch.empty(rank, d_in))
         self.B = nn.Parameter(torch.zeros(d_out, rank))
         nn.init.kaiming_uniform_(self.A, a=math.sqrt(5))
+        self._eval_cache: Optional[Tuple[torch.dtype, torch.device, torch.Tensor, torch.Tensor]] = None
+
+    def clear_eval_cache(self) -> None:
+        self._eval_cache = None
+
+    def train(self, mode: bool = True):
+        if mode:
+            self.clear_eval_cache()
+        return super().train(mode)
+
+    def _load_from_state_dict(self, *args, **kwargs):
+        self.clear_eval_cache()
+        return super()._load_from_state_dict(*args, **kwargs)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if (not self.training) and (not torch.is_grad_enabled()):
+            cache = self._eval_cache
+            if cache is None or cache[0] != x.dtype or cache[1] != x.device:
+                A_c = self.A.detach().to(dtype=x.dtype, device=x.device)
+                B_c = (self.B.detach() * self.scaling).to(dtype=x.dtype, device=x.device)
+                cache = (x.dtype, x.device, A_c, B_c)
+                self._eval_cache = cache
+            return F.linear(F.linear(x, cache[2]), cache[3])
         A = self.A.to(dtype=x.dtype)
         B = self.B.to(dtype=x.dtype)
         return F.linear(F.linear(x, A), B) * self.scaling
@@ -107,10 +128,79 @@ class HybridModalityRouter(nn.Module):
         else:
             self.shared_gate = None
 
+        self._eval_cache: Optional[Tuple] = None
+
+    def clear_eval_cache(self) -> None:
+        self._eval_cache = None
+
+    def train(self, mode: bool = True):
+        if mode:
+            self.clear_eval_cache()
+        return super().train(mode)
+
+    def _load_from_state_dict(self, *args, **kwargs):
+        self.clear_eval_cache()
+        return super()._load_from_state_dict(*args, **kwargs)
+
     def forward(
         self, x_flat: torch.Tensor, modality_mask: torch.Tensor
     ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
         in_dtype = x_flat.dtype
+        in_device = x_flat.device
+        use_cache = (not self.training) and (not torch.is_grad_enabled())
+
+        if use_cache:
+            cache = self._eval_cache
+            if cache is None or cache[0] != in_dtype or cache[1] != in_device:
+                if self.router_type in ("hard_only", "hybrid"):
+                    rv_w = self.router_v.weight.detach().to(dtype=in_dtype, device=in_device)
+                    rt_w = self.router_t.weight.detach().to(dtype=in_dtype, device=in_device)
+                    sg_w = (
+                        self.shared_gate.weight.detach().to(dtype=in_dtype, device=in_device)
+                        if self.shared_gate is not None
+                        else None
+                    )
+                    sg_b = (
+                        self.shared_gate.bias.detach().to(dtype=in_dtype, device=in_device)
+                        if (self.shared_gate is not None and self.shared_gate.bias is not None)
+                        else None
+                    )
+                    cache = (in_dtype, in_device, rv_w, rt_w, sg_w, sg_b)
+                elif self.router_type == "dtr":
+                    wg_w = self.wg.weight.detach().to(dtype=in_dtype, device=in_device)
+                    hg_dtype = next(self.hyper_gate.parameters()).dtype
+                    cache = (in_dtype, in_device, wg_w, hg_dtype)
+                else:
+                    wg_w = self.wg.weight.detach().to(dtype=in_dtype, device=in_device)
+                    cache = (in_dtype, in_device, wg_w)
+                self._eval_cache = cache
+
+            if self.router_type in ("hard_only", "hybrid"):
+                _, _, rv_w, rt_w, sg_w, sg_b = cache
+                logits_v = F.linear(x_flat, rv_w).float() / self.tau
+                logits_t = F.linear(x_flat, rt_w).float() / self.tau
+                vis_f = (modality_mask == 0).unsqueeze(-1).float()
+                txt_f = 1.0 - vis_f
+                probs_v = F.softmax(logits_v, dim=-1) * vis_f
+                probs_t = F.softmax(logits_t, dim=-1) * txt_f
+                probs = torch.cat([probs_v, probs_t], dim=-1)
+                g_shared = (
+                    torch.sigmoid(F.linear(x_flat, sg_w, sg_b).float())
+                    if sg_w is not None
+                    else None
+                )
+                return probs, g_shared
+            elif self.router_type == "dtr":
+                _, _, wg_w, hg_dtype = cache
+                wg_out = F.linear(x_flat, wg_w).float()
+                hg_out = self.hyper_gate(x_flat.to(dtype=hg_dtype)).float()
+                logits = (wg_out + hg_out) / self.tau
+                return F.softmax(logits, dim=-1), None
+            else:
+                _, _, wg_w = cache
+                logits = F.linear(x_flat, wg_w).float() / self.tau
+                return F.softmax(logits, dim=-1), None
+
         if self.router_type in ("hard_only", "hybrid"):
             logits_v = F.linear(x_flat, self.router_v.weight.to(dtype=in_dtype)).float() / self.tau
             logits_t = F.linear(x_flat, self.router_t.weight.to(dtype=in_dtype)).float() / self.tau
@@ -160,6 +250,9 @@ class StandardLoRALinear(nn.Module):
         self.training_stage = 2
         self.collect_diagnostics = False
         self.last_aux_dict: Dict[str, torch.Tensor] = {}
+
+    def clear_eval_cache(self) -> None:
+        self.expert.clear_eval_cache()
 
     def set_stage(self, stage: int) -> None:
         self.training_stage = stage
@@ -276,6 +369,23 @@ class OrthoEvoLoRAMoELinear(nn.Module):
         self.compute_ortho_in_forward: bool = True
         self.aux_grad_scale: float = 0.0
         self.last_aux_dict: Dict[str, torch.Tensor] = {}
+        self._eval_cache: Optional[Tuple[torch.dtype, torch.device, torch.Tensor, torch.Tensor]] = None
+
+    def clear_eval_cache(self) -> None:
+        self._eval_cache = None
+        if hasattr(self.router, "clear_eval_cache"):
+            self.router.clear_eval_cache()
+        if self.shared_expert is not None and hasattr(self.shared_expert, "clear_eval_cache"):
+            self.shared_expert.clear_eval_cache()
+
+    def train(self, mode: bool = True):
+        if mode:
+            self._eval_cache = None
+        return super().train(mode)
+
+    def _load_from_state_dict(self, *args, **kwargs):
+        self.clear_eval_cache()
+        return super()._load_from_state_dict(*args, **kwargs)
 
     @torch.no_grad()
     def init_progressive_from_seeds(self, noise_std: float = 1e-2) -> None:
@@ -560,29 +670,50 @@ class OrthoEvoLoRAMoELinear(nn.Module):
         probs, g_shared = self.router(x_flat, m_flat)
         topk_probs, topk_indices = self._select_topk(probs, m_flat)
 
-        all_experts = list(self.vision_experts) + list(self.text_experts)
-        A_all = torch.cat([e.A for e in all_experts], dim=0).to(dtype=in_dtype)
-        h_all = F.linear(x_flat, A_all).view(T, N, r)
-
-        if self.training_stage == 1 and self.init_mode == "progressive":
-            # Stage 1 protects evolved experts from premature task gradient overwrite;
-            # their parameters remain differentiable w.r.t. L_ortho.
-            h_all = torch.stack(
-                [h_all[:, k, :] if (k == 0 or k == N_V) else h_all[:, k, :].detach() for k in range(N)],
-                dim=1,
-            )
-            B_all = torch.cat(
-                [e.B if (k == 0 or k == N_V) else e.B.detach() for k, e in enumerate(all_experts)],
-                dim=1,
-            ).to(dtype=in_dtype)
+        if (not self.training) and (not torch.is_grad_enabled()):
+            cache = self._eval_cache
+            if cache is None or cache[0] != in_dtype or cache[1] != x_flat.device:
+                all_experts = list(self.vision_experts) + list(self.text_experts)
+                A_all = torch.cat([e.A.detach() for e in all_experts], dim=0).to(
+                    dtype=in_dtype, device=x_flat.device
+                )
+                scaling = float(self.lora_alpha) / float(r)
+                B_all_scaled = (
+                    torch.cat([e.B.detach() for e in all_experts], dim=1) * scaling
+                ).to(dtype=in_dtype, device=x_flat.device)
+                cache = (in_dtype, x_flat.device, A_all, B_all_scaled)
+                self._eval_cache = cache
+            A_all = cache[2]
+            B_all_scaled = cache[3]
+            h_all = F.linear(x_flat, A_all).view(T, N, r)
+            w_mat = x_flat.new_zeros((T, N), dtype=topk_probs.dtype)
+            w_mat.scatter_add_(1, topk_indices, topk_probs)
+            h_weighted = (h_all * w_mat.to(dtype=in_dtype).unsqueeze(-1)).reshape(T, N * r)
+            delta = F.linear(h_weighted, B_all_scaled).to(dtype=base_out.dtype)
         else:
-            B_all = torch.cat([e.B for e in all_experts], dim=1).to(dtype=in_dtype)
+            all_experts = list(self.vision_experts) + list(self.text_experts)
+            A_all = torch.cat([e.A for e in all_experts], dim=0).to(dtype=in_dtype)
+            h_all = F.linear(x_flat, A_all).view(T, N, r)
 
-        w_mat = x_flat.new_zeros((T, N), dtype=topk_probs.dtype)
-        w_mat.scatter_add_(1, topk_indices, topk_probs)
-        h_weighted = (h_all * w_mat.to(dtype=in_dtype).unsqueeze(-1)).reshape(T, N * r)
-        scaling = float(self.lora_alpha) / float(r)
-        delta = (F.linear(h_weighted, B_all) * scaling).to(dtype=base_out.dtype)
+            if self.training_stage == 1 and self.init_mode == "progressive":
+                # Stage 1 protects evolved experts from premature task gradient overwrite;
+                # their parameters remain differentiable w.r.t. L_ortho.
+                h_all = torch.stack(
+                    [h_all[:, k, :] if (k == 0 or k == N_V) else h_all[:, k, :].detach() for k in range(N)],
+                    dim=1,
+                )
+                B_all = torch.cat(
+                    [e.B if (k == 0 or k == N_V) else e.B.detach() for k, e in enumerate(all_experts)],
+                    dim=1,
+                ).to(dtype=in_dtype)
+            else:
+                B_all = torch.cat([e.B for e in all_experts], dim=1).to(dtype=in_dtype)
+
+            w_mat = x_flat.new_zeros((T, N), dtype=topk_probs.dtype)
+            w_mat.scatter_add_(1, topk_indices, topk_probs)
+            h_weighted = (h_all * w_mat.to(dtype=in_dtype).unsqueeze(-1)).reshape(T, N * r)
+            scaling = float(self.lora_alpha) / float(r)
+            delta = (F.linear(h_weighted, B_all) * scaling).to(dtype=base_out.dtype)
 
         if self.use_shared_expert and self.shared_expert is not None and g_shared is not None:
             shared_out = self.shared_expert(x_flat)
@@ -908,4 +1039,7 @@ def load_orthoevo_adapter(model: nn.Module, load_path, target_stage: int = 2) ->
         raise RuntimeError(f"Unexpected keys during load_state_dict: {incompat.unexpected_keys[:5]}")
 
     set_moe_stage(moe_modules, target_stage)
+    for m in moe_modules:
+        if hasattr(m, "clear_eval_cache"):
+            m.clear_eval_cache()
     return moe_modules, moe_config

@@ -731,9 +731,83 @@ def run_gpu_eval_mode(args: argparse.Namespace) -> None:
     print(f"Saved GPU evaluation metrics to {out_path}")
 
 
+def run_profile_only_mode(args: argparse.Namespace) -> None:
+    if not torch.cuda.is_available():
+        raise RuntimeError("--mode profile_only requires a CUDA GPU.")
+    import transformers
+
+    out_dir = Path(args.eval_output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    dtype = torch.bfloat16 if args.bf16 else torch.float32
+    tok = transformers.AutoTokenizer.from_pretrained(
+        args.model_name_or_path, trust_remote_code=True, local_files_only=args.local_files_only
+    )
+    load_kwargs = {
+        "torch_dtype": dtype,
+        "local_files_only": args.local_files_only,
+        "low_cpu_mem_usage": True,
+    }
+    lower = args.model_name_or_path.lower()
+    if "qwen2-vl" in lower or "qwen2_vl" in lower:
+        model = transformers.Qwen2VLForConditionalGeneration.from_pretrained(args.model_name_or_path, **load_kwargs)
+    elif "llava" in lower:
+        model = transformers.LlavaForConditionalGeneration.from_pretrained(args.model_name_or_path, **load_kwargs)
+    else:
+        model = transformers.AutoModelForCausalLM.from_pretrained(
+            args.model_name_or_path, trust_remote_code=True, **load_kwargs
+        )
+
+    torch.cuda.reset_peak_memory_stats()
+    model = model.to("cuda:0")
+    moe_modules: List = []
+    has_adapter = bool(args.adapter_path and args.adapter_path.lower() != "none")
+    if has_adapter:
+        moe_modules, _ = load_orthoevo_adapter(model, args.adapter_path, target_stage=2)
+    image_tid = _infer_image_token_id(model, tok)
+    attach_modality_mask_hooks(model, image_tid)
+
+    tokens_per_sec, diagnostics = _profile_model_throughput_and_diagnostics(
+        model, tok, moe_modules, image_tid
+    )
+    peak_vram_gb = round(torch.cuda.max_memory_allocated() / (1024 ** 3), 2)
+
+    del model, moe_modules
+    gc.collect()
+    torch.cuda.empty_cache()
+
+    eval_path = out_dir / "eval_metrics.json"
+    if eval_path.exists():
+        existing = json.loads(eval_path.read_text(encoding="utf-8"))
+        prof = existing.setdefault("profiling", {})
+        if "tokens_per_sec_uncached" not in prof and "tokens_per_sec" in prof:
+            prof["tokens_per_sec_uncached"] = prof["tokens_per_sec"]
+        prof["tokens_per_sec"] = tokens_per_sec
+        if "peak_vram_gb" not in prof and peak_vram_gb > 0:
+            prof["peak_vram_gb"] = peak_vram_gb
+        eval_path.write_text(json.dumps(existing, indent=2, default=str), encoding="utf-8")
+        print(
+            f"[Profile Only] Updated {eval_path}: tokens_per_sec={tokens_per_sec} "
+            f"(uncached={prof.get('tokens_per_sec_uncached')}, peak_vram_gb={prof.get('peak_vram_gb')})"
+        )
+    else:
+        prof_path = out_dir / "profile_metrics.json"
+        payload = {
+            "model_name_or_path": args.model_name_or_path,
+            "adapter_path": args.adapter_path,
+            "diagnostics": diagnostics,
+            "profiling": {
+                "peak_vram_gb": peak_vram_gb,
+                "tokens_per_sec": tokens_per_sec,
+            },
+        }
+        prof_path.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+        print(f"[Profile Only] Saved profile metrics to {prof_path}: tokens_per_sec={tokens_per_sec}")
+
+
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Analytical complexity profiler and MLLM GPU evaluation runner")
-    p.add_argument("--mode", type=str, default="analytical", choices=["analytical", "gpu_eval"])
+    p.add_argument("--mode", type=str, default="analytical", choices=["analytical", "gpu_eval", "profile_only"])
     p.add_argument("--num_vision_experts", type=int, default=4)
     p.add_argument("--num_text_experts", type=int, default=4)
     p.add_argument("--rank", type=int, default=16)
@@ -762,5 +836,7 @@ if __name__ == "__main__":
     args = parse_args()
     if args.mode == "analytical":
         run_analytical_mode(args)
+    elif args.mode == "profile_only":
+        run_profile_only_mode(args)
     else:
         run_gpu_eval_mode(args)

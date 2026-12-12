@@ -26,6 +26,7 @@ MAX_STEPS="${MAX_STEPS:-}"
 MAX_EVAL_SAMPLES="${MAX_EVAL_SAMPLES:-}"
 LOCAL_FILES_ONLY="${LOCAL_FILES_ONLY:-0}"
 SMOKE_TEST="${SMOKE_TEST:-0}"
+SKIP_QWEN="${SKIP_QWEN:-0}"
 SKIP_LLAVA="${SKIP_LLAVA:-0}"
 
 BATCH_SIZE_QWEN="${BATCH_SIZE_QWEN:-4}"
@@ -147,11 +148,14 @@ fi
 # Sequential pre-fetch prevents concurrent parallel GPU workers from racing on HF downloads
 if [[ "${LOCAL_FILES_ONLY}" != "1" ]]; then
   echo "=== Pre-fetching models and dataset index cleanly before launching parallel workers ==="
-  PREFETCH_MODELS=("${MODEL_QWEN}")
+  PREFETCH_MODELS=()
+  if [[ "${SKIP_QWEN}" != "1" ]]; then
+    PREFETCH_MODELS+=("${MODEL_QWEN}")
+  fi
   if [[ "${SKIP_LLAVA}" != "1" ]]; then
     PREFETCH_MODELS+=("${MODEL_LLAVA}")
   fi
-  for PM in "${PREFETCH_MODELS[@]}"; do
+  for PM in ${PREFETCH_MODELS[@]+"${PREFETCH_MODELS[@]}"}; do
     python3 - "${PM}" <<'PY'
 import sys
 from huggingface_hub import snapshot_download
@@ -211,7 +215,9 @@ enqueue_backbone() {
   done
 }
 
-enqueue_backbone "${MODEL_QWEN}" "${BATCH_SIZE_QWEN}" "${GRAD_ACCUM_QWEN}" "${QWEN_MODES[@]}"
+if [[ "${SKIP_QWEN}" != "1" ]]; then
+  enqueue_backbone "${MODEL_QWEN}" "${BATCH_SIZE_QWEN}" "${GRAD_ACCUM_QWEN}" "${QWEN_MODES[@]}"
+fi
 if [[ "${SKIP_LLAVA}" != "1" ]]; then
   enqueue_backbone "${MODEL_LLAVA}" "${BATCH_SIZE_LLAVA}" "${GRAD_ACCUM_LLAVA}" "${LLAVA_MODES[@]}"
 fi
