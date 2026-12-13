@@ -526,16 +526,12 @@ def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
     if "llava" in args.lmms_model_type.lower():
         if supports_force_simple:
             use_force_simple = True
-            print(
-                f"[OrthoEvo] Using force_simple=True for lmms-eval '{args.lmms_model_type}' "
-                f"(enables batched eval_batch_size={eff_batch_size})."
-            )
-        elif eff_batch_size > 1:
-            print(
-                f"[OrthoEvo] Coercing eval_batch_size {eff_batch_size} -> 1 for lmms-eval "
-                f"'{args.lmms_model_type}' (upstream chat backend requires batch_size_per_gpu == 1)."
-            )
+        if eff_batch_size > 1:
             eff_batch_size = 1
+        print(
+            f"[OrthoEvo] Using force_simple={use_force_simple}, batch_size=1 for lmms-eval "
+            f"'{args.lmms_model_type}' (upstream asserts batch_size_per_gpu == 1)."
+        )
 
     ran_any_task = False
     t0 = time.time()
