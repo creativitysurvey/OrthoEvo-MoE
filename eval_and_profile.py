@@ -513,6 +513,14 @@ def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
     if not (hasattr(lmms_eval, "evaluator") and hasattr(evaluator, "simple_evaluate")):
         raise RuntimeError("lmms_eval.evaluator.simple_evaluate not found in installed lmms-eval.")
 
+    eff_batch_size = int(args.eval_batch_size)
+    if "llava" in args.lmms_model_type.lower() and eff_batch_size > 1:
+        print(
+            f"[OrthoEvo] Coercing eval_batch_size {eff_batch_size} -> 1 for lmms-eval "
+            f"'{args.lmms_model_type}' (upstream requires batch_size_per_gpu == 1)."
+        )
+        eff_batch_size = 1
+
     ran_any_task = False
     t0 = time.time()
     try:
@@ -533,7 +541,7 @@ def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
                 model=args.lmms_model_type,
                 model_args=model_args,
                 tasks=[task_name],
-                batch_size=str(args.eval_batch_size),
+                batch_size=str(eff_batch_size),
                 device="cuda" if torch.cuda.is_available() else "cpu",
                 limit=args.max_eval_samples,
                 log_samples=False,
