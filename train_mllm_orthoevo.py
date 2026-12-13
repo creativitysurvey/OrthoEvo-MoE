@@ -177,7 +177,7 @@ def _format_conversations_text(
                 prompt_parts.append(f"USER: {val}")
         else:
             prompt_parts.append(f"ASSISTANT: {val}</s>")
-    return "\n".join(prompt_parts)
+    return " ".join(prompt_parts)
 
 
 class LLaVAInstructionDataset(Dataset):
@@ -327,6 +327,31 @@ def _find_subseq(seq: List[int], sub: List[int], start: int = 0) -> int:
     return -1
 
 
+def _encode_delimiter_variants(tokenizer, delims: List[str]) -> List[List[int]]:
+    """Collect deduplicated token ID sequences for delimiters across BPE and SentencePiece tokenizers."""
+    candidates: List[List[int]] = []
+    seen = set()
+
+    def _add(ids: List[int]) -> None:
+        if ids:
+            key = tuple(ids)
+            if key not in seen:
+                seen.add(key)
+                candidates.append(list(ids))
+
+    for d in delims:
+        _add(tokenizer.encode(d, add_special_tokens=False))
+        if d and d[0].isspace():
+            for ctx in ("x", "x?", "x."):
+                p_ctx = tokenizer.encode(ctx, add_special_tokens=False)
+                p_full = tokenizer.encode(ctx + d, add_special_tokens=False)
+                if p_ctx and len(p_full) > len(p_ctx) and p_full[: len(p_ctx)] == p_ctx:
+                    _add(p_full[len(p_ctx) :])
+
+    candidates.sort(key=len, reverse=True)
+    return candidates
+
+
 def _mask_non_assistant_labels(
     input_ids: torch.Tensor,
     labels: torch.Tensor,
@@ -348,15 +373,9 @@ def _mask_non_assistant_labels(
             end_ids.add(eos_id)
         user_candidates = [tokenizer.encode("<|im_start|>user", add_special_tokens=False)]
     else:
-        start_candidates = [
-            tokenizer.encode("\nASSISTANT:", add_special_tokens=False),
-            tokenizer.encode("ASSISTANT:", add_special_tokens=False),
-        ]
+        start_candidates = _encode_delimiter_variants(tokenizer, [" ASSISTANT:", "\nASSISTANT:", "ASSISTANT:"])
         end_ids = {eos_id} if isinstance(eos_id, int) and eos_id >= 0 else set()
-        user_candidates = [
-            tokenizer.encode("\nUSER:", add_special_tokens=False),
-            tokenizer.encode("USER:", add_special_tokens=False),
-        ]
+        user_candidates = _encode_delimiter_variants(tokenizer, [" USER:", "\nUSER:", "USER:"])
     start_candidates = [c for c in start_candidates if c]
     user_candidates = [c for c in user_candidates if c]
 

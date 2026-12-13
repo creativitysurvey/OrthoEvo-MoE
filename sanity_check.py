@@ -543,7 +543,7 @@ def test_gradient_checkpointing_loss_parity():
 def test_training_and_eval_helpers():
     from PIL import Image
     from eval_and_profile import _extract_lmms_task_score
-    from train_mllm_orthoevo import _mask_non_assistant_labels, _normalize_hf_row
+    from train_mllm_orthoevo import _format_conversations_text, _mask_non_assistant_labels, _normalize_hf_row
 
     # 1. HF dataset row normalization (OpenAI messages, multi-image rejection, LLaVA conversations)
     img1 = Image.new("RGB", (64, 64), color=(128, 128, 128))
@@ -578,6 +578,16 @@ def test_training_and_eval_helpers():
     )
     assert len(convs_llava) == 2 and out_llava is not None
 
+    formatted_llava = _format_conversations_text(
+        [{"from": "human", "value": "What color is the bus?"}, {"from": "gpt", "value": "Red."}],
+        processor=None,
+        is_qwen_vl=False,
+        has_image=True,
+    )
+    assert formatted_llava == "USER: <image>\nWhat color is the bus? ASSISTANT: Red.</s>", (
+        f"Unexpected LLaVA prompt format: {formatted_llava!r}"
+    )
+
     # 2. _mask_non_assistant_labels preserves EOS when pad_token_id == eos_token_id via attention_mask
     class MockTokenizer:
         eos_token_id = 2
@@ -610,6 +620,99 @@ def test_training_and_eval_helpers():
     )
     expected = [-100, -100, -100, -100, 60, 61, 2, -100, -100]
     assert labels[0].tolist() == expected, f"Expected {expected}, got {labels[0].tolist()}"
+
+    # 2b. SentencePiece whitespace/context delimiter variant matching (Llama-2 / LLaVA-1.5)
+    class MockSentencePieceTokenizer:
+        eos_token_id = 2
+        pad_token_id = 32001
+
+        def encode(self, text, add_special_tokens=False):
+            mapping = {
+                "x": [921],
+                "x?": [921, 29973],
+                "x.": [921, 29889],
+                # Standalone SentencePiece encodings include leading dummy space 29871 or subword splits
+                "\nASSISTANT:": [29871, 13, 22933, 9047, 13566, 29901],
+                " ASSISTANT:": [29871, 319, 1799, 9047, 13566, 29901],
+                "ASSISTANT:": [319, 1799, 9047, 13566, 29901],
+                "x\nASSISTANT:": [921, 13, 22933, 9047, 13566, 29901],
+                "x?\nASSISTANT:": [921, 29973, 13, 22933, 9047, 13566, 29901],
+                "x.\nASSISTANT:": [921, 29889, 13, 22933, 9047, 13566, 29901],
+                "x ASSISTANT:": [921, 319, 1799, 9047, 13566, 29901],
+                "x? ASSISTANT:": [921, 29973, 319, 1799, 9047, 13566, 29901],
+                "x. ASSISTANT:": [921, 29889, 319, 1799, 9047, 13566, 29901],
+                " USER:": [29871, 3148, 1001, 29901],
+                "\nUSER:": [29871, 13, 11889, 29901],
+                "USER:": [11889, 29901],
+                "x USER:": [921, 3148, 1001, 29901],
+                "x? USER:": [921, 29973, 3148, 1001, 29901],
+                "x. USER:": [921, 29889, 3148, 1001, 29901],
+                "x\nUSER:": [921, 13, 11889, 29901],
+                "x?\nUSER:": [921, 29973, 13, 11889, 29901],
+                "x.\nUSER:": [921, 29889, 13, 11889, 29901],
+            }
+            return mapping.get(text, [])
+
+    sp_tok = MockSentencePieceTokenizer()
+    # Space-separated LLaVA prompt: <s> USER: <image> \n What ? ASSISTANT: Red . </s>
+    sp_space = torch.tensor(
+        [[1, 3148, 1001, 29901, 32000, 13, 5618, 29973, 319, 1799, 9047, 13566, 29901, 4367, 29889, 2]],
+        dtype=torch.long,
+    )
+    sp_space_labels = _mask_non_assistant_labels(
+        input_ids=sp_space,
+        labels=sp_space.clone(),
+        tokenizer=sp_tok,
+        is_qwen_vl=False,
+        image_token_id=32000,
+        pad_id=32001,
+        attention_mask=torch.ones_like(sp_space),
+    )
+    assert sp_space_labels[0].tolist() == [-100] * 13 + [4367, 29889, 2], (
+        f"Space-separated SentencePiece masking failed: {sp_space_labels[0].tolist()}"
+    )
+
+    # Legacy newline-separated LLaVA prompt: <s> USER: <image> \n What ? \n ASSISTANT: Red . </s>
+    sp_nl = torch.tensor(
+        [[1, 3148, 1001, 29901, 32000, 13, 5618, 29973, 13, 22933, 9047, 13566, 29901, 4367, 29889, 2]],
+        dtype=torch.long,
+    )
+    sp_nl_labels = _mask_non_assistant_labels(
+        input_ids=sp_nl,
+        labels=sp_nl.clone(),
+        tokenizer=sp_tok,
+        is_qwen_vl=False,
+        image_token_id=32000,
+        pad_id=32001,
+        attention_mask=torch.ones_like(sp_nl),
+    )
+    assert sp_nl_labels[0].tolist() == [-100] * 13 + [4367, 29889, 2], (
+        f"Newline-separated SentencePiece masking failed: {sp_nl_labels[0].tolist()}"
+    )
+
+    # Multi-turn SentencePiece conversation: turn 1 answer + USER: turn 2 + turn 2 answer
+    sp_multi = torch.tensor(
+        [[
+            1, 3148, 1001, 29901, 32000, 13, 5618, 29973,
+            319, 1799, 9047, 13566, 29901, 4367, 29889, 2,
+            3148, 1001, 29901, 5618, 29973,
+            319, 1799, 9047, 13566, 29901, 7777, 29889, 2,
+        ]],
+        dtype=torch.long,
+    )
+    sp_multi_labels = _mask_non_assistant_labels(
+        input_ids=sp_multi,
+        labels=sp_multi.clone(),
+        tokenizer=sp_tok,
+        is_qwen_vl=False,
+        image_token_id=32000,
+        pad_id=32001,
+        attention_mask=torch.ones_like(sp_multi),
+    )
+    expected_multi = [-100] * 13 + [4367, 29889, 2] + [-100] * 10 + [7777, 29889, 2]
+    assert sp_multi_labels[0].tolist() == expected_multi, (
+        f"Multi-turn SentencePiece masking failed: {sp_multi_labels[0].tolist()}"
+    )
 
     # 3. _extract_lmms_task_score priority across benchmarks
     assert _extract_lmms_task_score("pope", {"pope_yes_ratio,none": 0.51, "pope_f1_score,none": 0.8723}) == 87.23
