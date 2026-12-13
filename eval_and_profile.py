@@ -513,25 +513,13 @@ def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
     if not (hasattr(lmms_eval, "evaluator") and hasattr(evaluator, "simple_evaluate")):
         raise RuntimeError("lmms_eval.evaluator.simple_evaluate not found in installed lmms-eval.")
 
-    import inspect
-
-    supports_force_simple = False
-    try:
-        supports_force_simple = "force_simple" in inspect.signature(evaluator.simple_evaluate).parameters
-    except Exception:
-        supports_force_simple = False
-
     eff_batch_size = int(args.eval_batch_size)
-    use_force_simple = False
-    if "llava" in args.lmms_model_type.lower():
-        if supports_force_simple:
-            use_force_simple = True
-        if eff_batch_size > 1:
-            eff_batch_size = 1
+    if "llava" in args.lmms_model_type.lower() and eff_batch_size > 1:
         print(
-            f"[OrthoEvo] Using force_simple={use_force_simple}, batch_size=1 for lmms-eval "
-            f"'{args.lmms_model_type}' (upstream asserts batch_size_per_gpu == 1)."
+            f"[OrthoEvo] Coercing eval_batch_size {eff_batch_size} -> 1 for lmms-eval "
+            f"'{args.lmms_model_type}' (upstream requires batch_size_per_gpu == 1)."
         )
+        eff_batch_size = 1
 
     ran_any_task = False
     t0 = time.time()
@@ -558,8 +546,6 @@ def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
                 limit=args.max_eval_samples,
                 log_samples=False,
             )
-            if use_force_simple:
-                eval_kwargs["force_simple"] = True
             res_t = evaluator.simple_evaluate(**eval_kwargs)
             ran_any_task = True
             task_res = res_t.get("results", {}).get(task_name, {})
