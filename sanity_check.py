@@ -333,6 +333,7 @@ def test_gpu_readiness_and_adapter_roundtrip():
 
     m_src.eval()
     m_dst = MockMLLM()
+    m_dst.eval()
     # Copy exact frozen weights before injecting saved adapter
     m_dst.visual.mlp.gate_proj.weight.data.copy_(m_src.visual.mlp.gate_proj.weight.data)
     m_dst.model.layers[0].mlp.gate_proj.weight.data.copy_(m_src.model.layers[0].mlp.gate_proj.base_layer.weight.data)
@@ -347,7 +348,9 @@ def test_gpu_readiness_and_adapter_roundtrip():
         save_orthoevo_adapter(m_src, src_cfg, ckpt_path)
         dst_mods, loaded_cfg = load_orthoevo_adapter(m_dst, ckpt_path, target_stage=2)
         assert loaded_cfg["rank"] == 4
-        m_dst.eval()
+        assert all(not sub.training for m in dst_mods for sub in m.modules()), (
+            "Loaded adapter modules must inherit eval mode without leaving submodules in training=True"
+        )
         with torch.no_grad(), ModalityMaskContext.use(mask_test):
             y_dst = m_dst(x_test)
         max_diff = (y_src - y_dst).abs().max().item()
@@ -357,7 +360,8 @@ def test_gpu_readiness_and_adapter_roundtrip():
         with torch.no_grad(), ModalityMaskContext.use(mask_test):
             y_fast = m_dst(x_test)
         assert (y_dst - y_fast).abs().max().item() < 1e-6
-        assert dst_mods[0].last_aux_dict == {}
+        assert all(m._eval_cache is not None for m in dst_mods if hasattr(m, "_eval_cache"))
+        assert all(m.last_aux_dict == {} for m in dst_mods)
 
         # 3c. Eval cache hit + KV-cache seq_len=1 fast-path parity + invalidation on .train(True)
         moe_layer = dst_mods[0]

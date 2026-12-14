@@ -925,6 +925,7 @@ def inject_orthoevo_lora_moe(
             )
         else:
             wrapped = OrthoEvoLoRAMoELinear(linear_mod, **moe_kwargs)
+        wrapped.train(linear_mod.training)
         setattr(parent, attr, wrapped)
         wrapped_modules.append(wrapped)
 
@@ -1105,6 +1106,7 @@ def load_orthoevo_adapter(model: nn.Module, load_path, target_stage: int = 2) ->
             kwargs[tup_key] = tuple(kwargs[tup_key])
     kwargs["training_stage"] = target_stage
 
+    was_training = model.training
     moe_modules, _summary = inject_orthoevo_lora_moe(model, **kwargs)
     saved_sd: Dict[str, torch.Tensor] = payload["state_dict"]
     model_sd = model.state_dict()
@@ -1120,6 +1122,7 @@ def load_orthoevo_adapter(model: nn.Module, load_path, target_stage: int = 2) ->
 
     set_moe_stage(moe_modules, target_stage)
     for m in moe_modules:
+        m.train(was_training)
         if hasattr(m, "clear_eval_cache"):
             m.clear_eval_cache()
     return moe_modules, moe_config

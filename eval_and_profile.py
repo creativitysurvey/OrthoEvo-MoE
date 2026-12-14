@@ -429,6 +429,7 @@ def _run_lmms_eval_backend(args: argparse.Namespace) -> Dict:
                     if has_adapter:
                         moe_modules, moe_cfg = load_orthoevo_adapter(model, args.adapter_path, target_stage=2)
                         set_moe_collect_diagnostics(moe_modules, False)
+                        model.eval()
                         image_tid = _infer_image_token_id(model)
                         attach_modality_mask_hooks(model, image_tid)
                         holder["moe_modules"] = moe_modules
