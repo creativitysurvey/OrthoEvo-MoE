@@ -1,0 +1,372 @@
+{
+  "main_table": {
+    "Qwen": {
+      "Dense": {
+        "Vqa": "75.72",
+        "Gqa": "70.00",
+        "Textvqa": "79.20",
+        "Pope": "86.53",
+        "Mme": "1500.1",
+        "Sqa": "76.95",
+        "Mmstar": "42.93",
+        "AvgSix": "71.89",
+        "AvgSeven": "72.33"
+      },
+      "Lora": {
+        "Vqa": "75.47 \\ensuremath{\\pm} 0.43",
+        "Gqa": "70.47 \\ensuremath{\\pm} 0.50",
+        "Textvqa": "79.97 \\ensuremath{\\pm} 0.51",
+        "Pope": "86.57 \\ensuremath{\\pm} 0.24",
+        "Mme": "1515.6 \\ensuremath{\\pm} 16.4",
+        "Sqa": "78.37 \\ensuremath{\\pm} 0.33",
+        "Mmstar": "42.58 \\ensuremath{\\pm} 0.30",
+        "AvgSix": "72.24 \\ensuremath{\\pm} 0.19",
+        "AvgSeven": "72.74 \\ensuremath{\\pm} 0.12"
+      },
+      "Evomoe": {
+        "Vqa": "75.53 \\ensuremath{\\pm} 0.17",
+        "Gqa": "70.33 \\ensuremath{\\pm} 0.58",
+        "Textvqa": "79.45 \\ensuremath{\\pm} 0.41",
+        "Pope": "86.75 \\ensuremath{\\pm} 0.20",
+        "Mme": "1502.0 \\ensuremath{\\pm} 8.3",
+        "Sqa": "78.05 \\ensuremath{\\pm} 0.53",
+        "Mmstar": "42.51 \\ensuremath{\\pm} 0.48",
+        "AvgSix": "72.11 \\ensuremath{\\pm} 0.08",
+        "AvgSeven": "72.53 \\ensuremath{\\pm} 0.08"
+      },
+      "Ours": {
+        "Vqa": "76.43 \\ensuremath{\\pm} 0.59",
+        "Gqa": "70.07 \\ensuremath{\\pm} 0.58",
+        "Textvqa": "79.63 \\ensuremath{\\pm} 0.72",
+        "Pope": "86.81 \\ensuremath{\\pm} 0.46",
+        "Mme": "1508.1 \\ensuremath{\\pm} 17.7",
+        "Sqa": "77.66 \\ensuremath{\\pm} 0.43",
+        "Mmstar": "43.73 \\ensuremath{\\pm} 0.64",
+        "AvgSix": "72.39 \\ensuremath{\\pm} 0.02",
+        "AvgSeven": "72.82 \\ensuremath{\\pm} 0.12"
+      },
+      "Static": {
+        "Vqa": "75.89 \\ensuremath{\\pm} 0.12",
+        "Gqa": "70.07 \\ensuremath{\\pm} 0.23",
+        "Textvqa": "80.15 \\ensuremath{\\pm} 0.16",
+        "Pope": "86.51 \\ensuremath{\\pm} 0.08",
+        "Mme": "1498.3 \\ensuremath{\\pm} 15.5",
+        "Sqa": "77.31 \\ensuremath{\\pm} 0.79",
+        "Mmstar": "42.53 \\ensuremath{\\pm} 0.36",
+        "AvgSix": "72.08 \\ensuremath{\\pm} 0.11",
+        "AvgSeven": "72.48 \\ensuremath{\\pm} 0.20"
+      }
+    },
+    "Llava": {
+      "Dense": {
+        "Vqa": "69.56",
+        "Gqa": "69.60",
+        "Textvqa": "48.40",
+        "Pope": "84.21",
+        "Mme": "1457.0",
+        "Sqa": "66.14",
+        "Mmstar": "32.07",
+        "AvgSix": "61.66",
+        "AvgSeven": "63.26"
+      },
+      "Lora": {
+        "Vqa": "70.81 \\ensuremath{\\pm} 0.46",
+        "Gqa": "70.80 \\ensuremath{\\pm} 0.35",
+        "Textvqa": "50.64 \\ensuremath{\\pm} 0.58",
+        "Pope": "84.91 \\ensuremath{\\pm} 0.30",
+        "Mme": "1438.6 \\ensuremath{\\pm} 53.1",
+        "Sqa": "43.45 \\ensuremath{\\pm} 9.17",
+        "Mmstar": "28.11 \\ensuremath{\\pm} 2.59",
+        "AvgSix": "58.12 \\ensuremath{\\pm} 1.99",
+        "AvgSeven": "60.09 \\ensuremath{\\pm} 1.55"
+      },
+      "Evomoe": {
+        "Vqa": "70.06 \\ensuremath{\\pm} 0.90",
+        "Gqa": "68.53 \\ensuremath{\\pm} 2.37",
+        "Textvqa": "50.78 \\ensuremath{\\pm} 0.94",
+        "Pope": "81.05 \\ensuremath{\\pm} 3.63",
+        "Mme": "1400.4 \\ensuremath{\\pm} 145.4",
+        "Sqa": "41.70 \\ensuremath{\\pm} 10.27",
+        "Mmstar": "29.78 \\ensuremath{\\pm} 3.96",
+        "AvgSix": "56.98 \\ensuremath{\\pm} 2.29",
+        "AvgSeven": "58.85 \\ensuremath{\\pm} 2.39"
+      },
+      "Ours": {
+        "Vqa": "70.43 \\ensuremath{\\pm} 0.40",
+        "Gqa": "70.47 \\ensuremath{\\pm} 0.70",
+        "Textvqa": "50.73 \\ensuremath{\\pm} 0.93",
+        "Pope": "84.22 \\ensuremath{\\pm} 0.69",
+        "Mme": "1458.9 \\ensuremath{\\pm} 22.3",
+        "Sqa": "35.66 \\ensuremath{\\pm} 5.01",
+        "Mmstar": "30.27 \\ensuremath{\\pm} 2.14",
+        "AvgSix": "56.96 \\ensuremath{\\pm} 1.03",
+        "AvgSeven": "59.25 \\ensuremath{\\pm} 0.93"
+      },
+      "Static": {
+        "Vqa": "70.33 \\ensuremath{\\pm} 0.27",
+        "Gqa": "70.00 \\ensuremath{\\pm} 0.53",
+        "Textvqa": "50.45 \\ensuremath{\\pm} 0.66",
+        "Pope": "84.56 \\ensuremath{\\pm} 0.31",
+        "Mme": "1478.0 \\ensuremath{\\pm} 19.1",
+        "Sqa": "32.56 \\ensuremath{\\pm} 17.09",
+        "Mmstar": "27.58 \\ensuremath{\\pm} 4.50",
+        "AvgSix": "55.91 \\ensuremath{\\pm} 3.74",
+        "AvgSeven": "58.48 \\ensuremath{\\pm} 3.08"
+      }
+    }
+  },
+  "ablation_table": {
+    "Lora": {
+      "Vqa": "75.47 \\ensuremath{\\pm} 0.43",
+      "Gqa": "70.47 \\ensuremath{\\pm} 0.50",
+      "Textvqa": "79.97 \\ensuremath{\\pm} 0.51",
+      "Pope": "86.57 \\ensuremath{\\pm} 0.24",
+      "Mmstar": "42.58 \\ensuremath{\\pm} 0.30"
+    },
+    "Evomoe": {
+      "Vqa": "75.53 \\ensuremath{\\pm} 0.17",
+      "Gqa": "70.33 \\ensuremath{\\pm} 0.58",
+      "Textvqa": "79.45 \\ensuremath{\\pm} 0.41",
+      "Pope": "86.75 \\ensuremath{\\pm} 0.20",
+      "Mmstar": "42.51 \\ensuremath{\\pm} 0.48",
+      "Hv": "0.860",
+      "Ht": "0.953",
+      "Lortho": "0.0398",
+      "Erank": "41.87"
+    },
+    "Full": {
+      "Vqa": "76.43 \\ensuremath{\\pm} 0.59",
+      "Gqa": "70.07 \\ensuremath{\\pm} 0.58",
+      "Textvqa": "79.63 \\ensuremath{\\pm} 0.72",
+      "Pope": "86.81 \\ensuremath{\\pm} 0.46",
+      "Mmstar": "43.73 \\ensuremath{\\pm} 0.64",
+      "Hv": "0.908",
+      "Ht": "0.966",
+      "Lortho": "0.0000",
+      "Erank": "63.99"
+    },
+    "LamTwo": {
+      "Vqa": "76.09 \\ensuremath{\\pm} 0.18",
+      "Gqa": "69.87 \\ensuremath{\\pm} 0.23",
+      "Textvqa": "79.35 \\ensuremath{\\pm} 0.11",
+      "Pope": "86.83 \\ensuremath{\\pm} 0.46",
+      "Mmstar": "43.11 \\ensuremath{\\pm} 0.25",
+      "Hv": "0.912",
+      "Ht": "0.968",
+      "Lortho": "0.0000",
+      "Erank": "64.00"
+    },
+    "HardOnly": {
+      "Vqa": "75.89 \\ensuremath{\\pm} 0.28",
+      "Gqa": "69.33 \\ensuremath{\\pm} 0.95",
+      "Textvqa": "79.42 \\ensuremath{\\pm} 0.50",
+      "Pope": "87.41 \\ensuremath{\\pm} 0.05",
+      "Mmstar": "43.49 \\ensuremath{\\pm} 0.16",
+      "Hv": "0.910",
+      "Ht": "0.964",
+      "Lortho": "0.0000",
+      "Erank": "64.00"
+    },
+    "NoEvo": {
+      "Vqa": "76.23 \\ensuremath{\\pm} 0.30",
+      "Gqa": "69.53 \\ensuremath{\\pm} 0.95",
+      "Textvqa": "79.45 \\ensuremath{\\pm} 0.96",
+      "Pope": "86.68 \\ensuremath{\\pm} 0.28",
+      "Mmstar": "43.45 \\ensuremath{\\pm} 0.67",
+      "Hv": "0.916",
+      "Ht": "0.976",
+      "Lortho": "0.0000",
+      "Erank": "64.00"
+    },
+    "NoOrtho": {
+      "Vqa": "76.16 \\ensuremath{\\pm} 0.43",
+      "Gqa": "70.07 \\ensuremath{\\pm} 0.50",
+      "Textvqa": "79.43 \\ensuremath{\\pm} 0.48",
+      "Pope": "86.47 \\ensuremath{\\pm} 0.31",
+      "Mmstar": "42.64 \\ensuremath{\\pm} 0.41",
+      "Hv": "0.915",
+      "Ht": "0.975",
+      "Lortho": "0.0420",
+      "Erank": "40.53"
+    },
+    "Static": {
+      "Vqa": "75.89 \\ensuremath{\\pm} 0.12",
+      "Gqa": "70.07 \\ensuremath{\\pm} 0.23",
+      "Textvqa": "80.15 \\ensuremath{\\pm} 0.16",
+      "Pope": "86.51 \\ensuremath{\\pm} 0.08",
+      "Mmstar": "42.53 \\ensuremath{\\pm} 0.36",
+      "Hv": "0.921",
+      "Ht": "0.984",
+      "Lortho": "0.0344",
+      "Erank": "44.26"
+    }
+  },
+  "profiling": {
+    "Qwen": {
+      "Dense": {
+        "Vram": "4.88",
+        "Tps": "33.8"
+      },
+      "Lora": {
+        "Vram": "4.93 \\ensuremath{\\pm} 0.00",
+        "TrainVram": "8.94 \\ensuremath{\\pm} 0.00",
+        "Tps": "34.4 \\ensuremath{\\pm} 4.4"
+      },
+      "Evomoe": {
+        "Vram": "7.53 \\ensuremath{\\pm} 0.00",
+        "TrainVram": "22.93 \\ensuremath{\\pm} 1.60",
+        "Tps": "14.4 \\ensuremath{\\pm} 0.5"
+      },
+      "Ours": {
+        "Vram": "5.74 \\ensuremath{\\pm} 0.00",
+        "TrainVram": "15.19 \\ensuremath{\\pm} 0.03",
+        "Tps": "18.7 \\ensuremath{\\pm} 0.5"
+      },
+      "Static": {
+        "Vram": "5.31 \\ensuremath{\\pm} 0.00",
+        "TrainVram": "10.46 \\ensuremath{\\pm} 0.01",
+        "Tps": "18.0 \\ensuremath{\\pm} 1.4"
+      }
+    },
+    "Llava": {
+      "Dense": {
+        "Vram": "13.92",
+        "Tps": "48.9"
+      },
+      "Lora": {
+        "Vram": "14.23 \\ensuremath{\\pm} 0.00",
+        "TrainVram": "15.00 \\ensuremath{\\pm} 0.00",
+        "Tps": "39.0 \\ensuremath{\\pm} 0.2"
+      },
+      "Evomoe": {
+        "Vram": "19.80 \\ensuremath{\\pm} 0.03",
+        "TrainVram": "43.65 \\ensuremath{\\pm} 0.00",
+        "Tps": "15.5 \\ensuremath{\\pm} 0.3"
+      },
+      "Ours": {
+        "Vram": "15.55 \\ensuremath{\\pm} 0.01",
+        "TrainVram": "21.98 \\ensuremath{\\pm} 0.00",
+        "Tps": "16.6 \\ensuremath{\\pm} 0.3"
+      },
+      "Static": {
+        "Vram": "15.20 \\ensuremath{\\pm} 0.02",
+        "TrainVram": "21.53 \\ensuremath{\\pm} 0.00",
+        "Tps": "17.6 \\ensuremath{\\pm} 0.3"
+      }
+    }
+  },
+  "main_diagnostics": {
+    "Qwen": {
+      "Evomoe": {
+        "Hv": "0.860",
+        "Ht": "0.953",
+        "Lortho": "0.0398",
+        "Erank": "41.87"
+      },
+      "Ours": {
+        "Hv": "0.908",
+        "Ht": "0.966",
+        "Lortho": "0.0000",
+        "Erank": "63.99"
+      },
+      "Static": {
+        "Hv": "0.921",
+        "Ht": "0.984",
+        "Lortho": "0.0344",
+        "Erank": "44.26"
+      }
+    },
+    "Llava": {
+      "Evomoe": {
+        "Hv": "0.962",
+        "Ht": "0.970",
+        "Lortho": "0.0404",
+        "Erank": "45.24"
+      },
+      "Ours": {
+        "Hv": "0.989",
+        "Ht": "0.989",
+        "Lortho": "0.0000",
+        "Erank": "64.00"
+      },
+      "Static": {
+        "Hv": "0.987",
+        "Ht": "0.991",
+        "Lortho": "0.0262",
+        "Erank": "50.33"
+      }
+    }
+  },
+  "p_values": {
+    "Qwen": {
+      "orthoevo_full_vs_dense_lora": {
+        "Vqa": 0.175594,
+        "Gqa": 0.183503,
+        "Textvqa": 0.528807,
+        "Pope": 0.259344,
+        "Mme": 0.734823,
+        "Sqa": 0.246795,
+        "Mmstar": 0.044381,
+        "AvgSix": 0.340058,
+        "AvgSeven": 0.595384
+      },
+      "orthoevo_full_vs_static_moe_lora": {
+        "Vqa": 0.214554,
+        "Gqa": 1.0,
+        "Textvqa": 0.298578,
+        "Pope": 0.425426,
+        "Mme": 0.649384,
+        "Sqa": 0.275362,
+        "Mmstar": 0.142697,
+        "AvgSix": 0.022353,
+        "AvgSeven": 0.1864
+      },
+      "orthoevo_full_vs_evomoe_lora": {
+        "Vqa": 0.098858,
+        "Gqa": 0.727834,
+        "Textvqa": 0.69929,
+        "Pope": 0.869893,
+        "Mme": 0.442821,
+        "Sqa": 0.548552,
+        "Mmstar": 0.199594,
+        "AvgSix": 0.013975,
+        "AvgSeven": 0.060499
+      }
+    },
+    "Llava": {
+      "orthoevo_full_vs_dense_lora": {
+        "Vqa": 0.442889,
+        "Gqa": 0.624177,
+        "Textvqa": 0.852263,
+        "Pope": 0.132721,
+        "Mme": 0.377549,
+        "Sqa": 0.43624,
+        "Mmstar": 0.512763,
+        "AvgSix": 0.568227,
+        "AvgSeven": 0.614553
+      },
+      "orthoevo_full_vs_static_moe_lora": {
+        "Vqa": 0.752967,
+        "Gqa": 0.55095,
+        "Textvqa": 0.653094,
+        "Pope": 0.60584,
+        "Mme": 0.076001,
+        "Sqa": 0.739411,
+        "Mmstar": 0.459537,
+        "AvgSix": 0.631123,
+        "AvgSeven": 0.680601
+      },
+      "orthoevo_full_vs_evomoe_lora": {
+        "Vqa": 0.665991,
+        "Gqa": 0.304178,
+        "Textvqa": 0.952962,
+        "Pope": 0.226625,
+        "Mme": 0.588043,
+        "Sqa": 0.458783,
+        "Mmstar": 0.837082,
+        "AvgSix": 0.991186,
+        "AvgSeven": 0.845173
+      }
+    }
+  }
+}

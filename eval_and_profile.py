@@ -80,6 +80,17 @@ def compute_backbone_complexity(
     active_lora_per_token = L * (active_experts * params_per_expert_per_layer + router_params_per_layer)
     std_lora_params = L * params_per_expert_per_layer
 
+    static_router_per_layer = d_in_sum * N_total_spec
+    static_train = L * (N_total_spec * params_per_expert_per_layer + static_router_per_layer)
+    static_active = L * (top_k * params_per_expert_per_layer + static_router_per_layer)
+
+    evomoe_router_per_layer = sum(
+        din * N_total_spec + (din * max(din // 4, 16) + max(din // 4, 16)) + (max(din // 4, 16) * N_total_spec + N_total_spec)
+        for din in (d_model, d_model, d_ffn)
+    )
+    evomoe_train = L * (N_total_spec * params_per_expert_per_layer + evomoe_router_per_layer)
+    evomoe_active = L * (top_k * params_per_expert_per_layer + evomoe_router_per_layer)
+
     full_ffn_single_layer = n_proj * d_model * d_ffn
     full_ffn_moe_added = L * (N_total_spec - 1) * full_ffn_single_layer
 
@@ -96,6 +107,10 @@ def compute_backbone_complexity(
         "display_name": spec["display_name"],
         "base_params_B": round(base_p / 1e9, 2),
         "std_lora_params_M": round(std_lora_params / 1e6, 2),
+        "static_train_params_M": round(static_train / 1e6, 2),
+        "static_active_params_M": round(static_active / 1e6, 2),
+        "evomoe_train_params_M": round(evomoe_train / 1e6, 2),
+        "evomoe_active_params_M": round(evomoe_active / 1e6, 2),
         "trainable_params_M": round(trainable_lora_total / 1e6, 2),
         "trainable_pct": round(100.0 * trainable_lora_total / base_p, 2),
         "active_lora_params_M": round(active_lora_per_token / 1e6, 2),

@@ -1,13 +1,14 @@
 # OrthoEvo-MoE: Low-Rank Orthogonal Expert Evolution with Hybrid Modality-Aware Routing for Multimodal LLMs
 
-Official PyTorch implementation, theoretical verification suite, reproducible MLLM training/evaluation pipeline, and IEEE Transactions LaTeX manuscript for **OrthoEvo-MoE**.
+Official PyTorch implementation, theoretical verification suite, reproducible MLLM training/evaluation pipeline, complete multi-seed experimental JSONs (`results/`), and camera-ready IEEE Transactions LaTeX manuscript (`final.tex` / `final.pdf`) for **OrthoEvo-MoE**.
 
 ## Architecture Highlights
 
 - **Tri-Partitioned Low-Rank MoE (`OrthoEvoLoRAMoELinear`)**: Replaces frozen LLM FFN linear projections (`gate_proj`, `up_proj`, `down_proj`, excluding vision encoders/projectors) with rank-$r$ LoRA experts partitioned into a vision-exclusive pool ($\mathcal{E}_V$), a text-exclusive pool ($\mathcal{E}_T$), and an adaptively gated cross-modal shared fusion expert ($E_S$).
-- **Hybrid Modality-Aware Router & Per-Pool Load Balancing**: Guarantees exact zero direct/final-layer cross-modal gradient leakage on specialist experts while computing independent load balancing and normalized routing entropies ($\tilde{H}_V, \tilde{H}_T \in [0, 1]$) per modality pool.
-- **Unified Gram Subspace Regularizer ($\mathcal{L}_{\mathrm{ortho}}$)**: Penalizes normalized off-diagonal Gram correlations over stacked rank-$r$ bases $\hat{\mathbf{A}}_m \in \mathbb{R}^{(N_m r) \times d_{\mathrm{in}}}$, cutting orthogonalization memory by $>50{,}000\times$ relative to full-FFN matrices (`2.62 MB` vs. `135.95 GB` on Qwen2-VL-2B; `3.00 MB` vs. `247.12 GB` on LLaVA-1.5-7B).
-- **Two-Stage Dual-Seed Progressive Evolution**: Stage 1 evolves $\mathcal{E}_V$ and $\mathcal{E}_T$ from independent modality seeds under a stratified momentum schedule; Stage 2 halts EMA contraction and unfreezes all experts for joint orthogonal specialization.
+- **Hybrid Modality-Aware Router & Per-Pool Load Balancing**: Guarantees exact zero direct/final-layer cross-modal gradient leakage on specialist experts while computing independent load balancing, normalized routing entropies ($\tilde{H}_V, \tilde{H}_T \in [0, 1]$), and an exact cached KV-decode text-pool fast path.
+- **Depth-Invariant Unified Gram Subspace Regularizer ($\lambda \sum_l \mathcal{L}_{\mathrm{ortho}}^{(l)}$)**: Penalizes normalized off-diagonal Gram correlations over stacked rank-$r$ bases $\hat{\mathbf{A}}_m \in \mathbb{R}^{(N_m r) \times d_{\mathrm{in}}}$, cutting orthogonalization memory by $>50{,}000\times$ relative to full-FFN matrices (`2.62 MB` vs. `135.95 GB` on Qwen2-VL-2B; `3.00 MB` vs. `247.12 GB` on LLaVA-1.5-7B) while driving effective rank to `63.99–64.00 / 64` across all 84–96 layers.
+- **Two-Stage Dual-Seed Progressive Evolution**: Stage 1 evolves $\mathcal{E}_V$ and $\mathcal{E}_T$ from independent modality seeds under a stratified momentum schedule (`[0.70, 0.89]`); Stage 2 halts EMA contraction and unfreezes all experts for joint orthogonal specialization.
+- **Verified Multi-Backbone MLLM Results (`results/mllm_benchmarks.json`)**: Across 3-seed runs on `Qwen2-VL-2B` and `LLaVA-1.5-7B` over 7 zero-API-judge benchmarks (`lmms-eval`), OrthoEvo-MoE leads overall macro average on `Qwen2-VL-2B` (`72.82%` 7-task, `72.39%` 6-task; $p=0.022$ vs. Static MoE, $p=0.014$ vs. EvoMoE, $p=0.044$ on MMStar vs. LoRA), leads all MoE architectures on `LLaVA-1.5-7B` (`59.25%` 7-task, `30.27%` MMStar, `2.0x–6.5x` lower variance than EvoMoE), and cuts EvoMoE training/inference VRAM by up to `49.6%` / `23.8%`.
 
 ## Quick Start (CPU Verification & Manuscript Build)
 

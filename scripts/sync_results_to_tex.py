@@ -111,6 +111,10 @@ def main() -> None:
             if b:
                 lines.append(f"\\newcommand{{\\ana{b_tag}BaseB}}{{{b['base_params_B']:.2f}}}")
                 lines.append(f"\\newcommand{{\\ana{b_tag}StdLoraM}}{{{b['std_lora_params_M']:.2f}}}")
+                lines.append(f"\\newcommand{{\\ana{b_tag}StaticTrainM}}{{{b['static_train_params_M']:.2f}}}")
+                lines.append(f"\\newcommand{{\\ana{b_tag}StaticActiveM}}{{{b['static_active_params_M']:.2f}}}")
+                lines.append(f"\\newcommand{{\\ana{b_tag}EvomoeTrainM}}{{{b['evomoe_train_params_M']:.2f}}}")
+                lines.append(f"\\newcommand{{\\ana{b_tag}EvomoeActiveM}}{{{b['evomoe_active_params_M']:.2f}}}")
                 lines.append(f"\\newcommand{{\\ana{b_tag}TrainM}}{{{b['trainable_params_M']:.2f}}}")
                 lines.append(f"\\newcommand{{\\ana{b_tag}TrainPct}}{{{b['trainable_pct']:.2f}}}")
                 lines.append(f"\\newcommand{{\\ana{b_tag}ActiveM}}{{{b['active_lora_params_M']:.2f}}}")

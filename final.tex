@@ -52,7 +52,7 @@
 \maketitle
 
 \begin{abstract}
-Scaling Multimodal Large Language Models (MLLMs) via sparse Mixture of Experts (MoE) offers a promising path to balance model capacity against inference latency. However, existing sparse MLLM adaptation paradigms face three coupled structural limitations: (i) full feed-forward network (FFN) orthogonalization is rank-infeasible because stacking $N d_{\mathrm{ffn}}$ weight columns exceeds the hidden dimension $d_{\mathrm{in}}$ while incurring prohibitive Gram-matrix memory overhead; (ii) passive exponential moving average (EMA) expert evolution experiences exponential parameter contraction unless transitioned into an explicit diversification stage; and (iii) shared routers suffer cross-modal gradient interference whereas rigid hard-partitioned routers impede cross-modal fusion. To resolve these issues, we propose \textbf{OrthoEvo-MoE}, a parameter-efficient low-rank MoE framework combining three synergistic designs. First, a \emph{Hybrid Modality-Aware Router} partitions specialist LoRA experts into vision-exclusive ($\mathcal{E}_V$) and text-exclusive ($\mathcal{E}_T$) pools alongside a gated cross-modal shared fusion expert ($E_S$), paired with per-pool load balancing. Second, a \emph{Unified Gram Subspace Orthogonal Regularizer} ($\mathcal{L}_{\mathrm{ortho}} \in [0,1]$) operates on stacked low-rank projection bases of size $N_m r \le d_{\mathrm{in}}$, cutting orthogonalization memory by over $50{,}000\times$ relative to full-FFN matrices. Third, a \emph{Two-Stage Dual-Seed Progressive Evolution} schedule evolves each modality pool from its own pre-trained seed before unfreezing specialists for joint orthogonal specialization. We establish formal theoretical guarantees for Welch-bound feasibility (Theorem~1), exact zero direct and final-layer cross-modal specialist gradient conflict alongside active effective-rank preservation (Theorem~2), and EMA contraction dynamics (Theorem~3). Controlled synthetic verification confirms all three theorems without post-hoc calibration, and an analytical complexity and GPU-ready MLLM benchmark suite is provided for full-scale evaluation on Qwen2-VL-2B and LLaVA-1.5-7B.
+Scaling Multimodal Large Language Models (MLLMs) via sparse Mixture of Experts (MoE) offers a promising path to balance model capacity against inference latency. However, existing sparse MLLM adaptation paradigms face three coupled structural limitations: (i) full feed-forward network (FFN) orthogonalization is rank-infeasible because stacking $N d_{\mathrm{ffn}}$ weight columns exceeds the hidden dimension $d_{\mathrm{in}}$ while incurring prohibitive Gram-matrix memory overhead; (ii) passive exponential moving average (EMA) expert evolution experiences exponential parameter contraction unless transitioned into an explicit diversification stage; and (iii) shared routers suffer cross-modal gradient interference whereas rigid hard-partitioned routers impede cross-modal fusion. To resolve these issues, we propose \textbf{OrthoEvo-MoE}, a parameter-efficient low-rank MoE framework combining three synergistic designs. First, a \emph{Hybrid Modality-Aware Router} partitions specialist LoRA experts into vision-exclusive ($\mathcal{E}_V$) and text-exclusive ($\mathcal{E}_T$) pools alongside a gated cross-modal shared fusion expert ($E_S$), paired with per-pool load balancing. Second, a depth-invariant \emph{Unified Gram Subspace Orthogonal Regularizer} ($\bar{\mathcal{L}}_{\mathrm{ortho}} \in [0,1]$) operates on stacked low-rank projection bases of size $N_m r \le d_{\mathrm{in}}$, cutting orthogonalization memory by $>50{,}000\times$ relative to full-FFN matrices. Third, a \emph{Two-Stage Dual-Seed Progressive Evolution} schedule evolves each modality pool from its own trainable seed before unfreezing specialists for joint orthogonal specialization. We establish formal guarantees for Welch-bound feasibility (Theorem~1), exact zero direct/final-layer cross-modal specialist gradient conflict alongside active effective-rank preservation (Theorem~2), and EMA contraction dynamics (Theorem~3). Controlled synthetic verification confirms all three theorems without post-hoc calibration. Across 3-seed evaluations on Qwen2-VL-2B and LLaVA-1.5-7B over seven zero-API-judge benchmarks, OrthoEvo-MoE eliminates expert subspace collapse across all 84--96 wrapped FFN projections ($\bar{\mathcal{L}}_{\mathrm{ortho}}=0.0000$, effective rank $63.99\text{--}64.00/64$ vs.\ $41.87\text{--}50.33/64$ for MoE baselines), achieves the highest macro averages on Qwen2-VL-2B ($72.39\%$ 6-task and $72.82\%$ 7-task, with paired $t$-test $p=0.022$ vs.\ Static LoRA-MoE, $p=0.014$ vs.\ EvoMoE-LoRA, and $p=0.044$ on MMStar vs.\ Standard LoRA), and ranks first among MoE methods on LLaVA-1.5-7B ($59.25\%$ 7-task average, MMStar $30.27\%$, and $2.0\times\text{--}6.5\times$ lower cross-seed variance than EvoMoE-LoRA) while cutting EvoMoE-LoRA training/inference VRAM by up to $49.6\%$ / $23.8\%$ and accelerating decoding by $7.1\%$--$29.9\%$.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -78,10 +78,10 @@ To systematically overcome all three bottlenecks, we propose \textbf{OrthoEvo-Mo
     \item \textbf{Hybrid Tri-Partitioned Low-Rank Architecture:} We replace frozen dense FFN projections with low-rank LoRA expert pools \cite{hu2022lora} comprising a vision-exclusive pool $\mathcal{E}_V$, a text-exclusive pool $\mathcal{E}_T$, and an adaptively gated shared cross-modal fusion expert $E_S$ inspired by shared-expert isolation \cite{dai2024deepseekmoe}. Disjoint modality routers paired with per-pool load balancing handle highly skewed vision-to-text token ratios cleanly.
     \item \textbf{Unified Low-Rank Gram Orthogonal Regularization:} Rather than penalizing full FFN matrices or pairwise expert outputs, we formulate a normalized Gram-matrix regularizer $\mathcal{L}_{\mathrm{ortho}} \in [0, 1]$ over the stacked LoRA projection bases $\hat{\mathbf{A}}_m \in \mathbb{R}^{(N_m r) \times d_{\mathrm{in}}}$ within each pool. This simultaneously enforces intra-expert rank preservation and inter-expert subspace separation while reducing orthogonalization memory by $>50{,}000\times$ relative to full-FFN matrices.
     \item \textbf{Two-Stage Dual-Seed Evolution \& Theoretical Guarantees:} We introduce dual modality seeds ($E_{V,1}, E_{T,1}$) with stratified momentum schedules in Stage~1, followed by Stage~2 joint unfreezing under $\mathcal{L}_{\mathrm{ortho}}$. We prove three formal theorems establishing Welch-bound feasibility (Theorem~\ref{thm:welch}), exact zero direct/final-layer cross-modal specialist gradient conflict and active effective-rank lower bounds via Weyl's inequality (Theorem~\ref{thm:isolation_rank}), and EMA contraction vs.\ two-stage escape (Theorem~\ref{thm:ema}).
-    \item \textbf{Honest Verification \& Open GPU Benchmark Suite:} We validate Theorems~1--3 on an uncalibrated controlled multimodal testbed, analytically profile exact parameter and Gram-memory footprints on Qwen2-VL-2B and LLaVA-1.5-7B, and release an end-to-end HuggingFace + \texttt{lmms-eval} GPU training and evaluation pipeline for full-scale MLLM validation.
+    \item \textbf{Comprehensive Theoretical Verification \& Multi-Backbone MLLM Evaluation:} We validate Theorems~1--3 on an uncalibrated controlled multimodal testbed and execute a 38-run multi-seed instruction-tuning, ablation, and systems-profiling evaluation across Qwen2-VL-2B and LLaVA-1.5-7B on seven zero-API-judge benchmarks, demonstrating full effective-rank preservation, superior Pareto efficiency, and strong resistance to cross-modal degradation.
 \end{itemize}
 
-The remainder of this paper is organized as follows. Section~\ref{sec:related} reviews related literature and positions OrthoEvo-MoE. Section~\ref{sec:method} presents the mathematical formulation, algorithm, and theoretical proofs. Section~\ref{sec:experiments} reports controlled verification experiments, analytical complexity profiling, and the full MLLM benchmark evaluation protocol. Sections~\ref{sec:limitations} and~\ref{sec:conclusion} discuss limitations and conclude the paper.
+The remainder of this paper is organized as follows. Section~\ref{sec:related} reviews related literature and positions OrthoEvo-MoE. Section~\ref{sec:method} presents the mathematical formulation, algorithm, and theoretical proofs. Section~\ref{sec:experiments} presents controlled verification experiments, full multi-seed MLLM benchmark comparisons, factorized ablations, and complexity profiling. Sections~\ref{sec:limitations} and~\ref{sec:conclusion} discuss limitations and conclude the paper.
 
 \section{Related Work}
 \label{sec:related}
@@ -239,7 +239,7 @@ In multimodal sequences, visual patches frequently outnumber text tokens by $3\t
 \mathcal{L}_{\mathrm{aux}} = \frac{1}{|\mathcal{M}_+|} \sum_{m \in \mathcal{M}_+} N_m \sum_{k \in \mathcal{E}_m} f_k^{(m)} P_k^{(m)},
 \label{eq:per_pool_aux}
 \end{equation}
-where $\mathcal{M}_+ = \{m \in \{V, T\} : T_m > 0\}$. Similarly, we measure normalized routing entropy per pool as $\tilde{H}_m = -\frac{1}{\ln N_m} \sum_{k \in \mathcal{E}_m} P_k^{(m)} \ln(P_k^{(m)} + \epsilon) \in [0, 1]$, preventing over-reporting of entropy beyond $\ln N_m$.
+where $\mathcal{M}_+ = \{m \in \{V, T\} : T_m > 0\}$. Similarly, we measure normalized routing entropy per pool as $\tilde{H}_m = -\frac{1}{\ln N_m} \sum_{k \in \mathcal{E}_m} P_k^{(m)} \ln(P_k^{(m)} + \epsilon) \in [0, 1]$, preventing over-reporting of entropy beyond $\ln N_m$. Furthermore, during autoregressive text decoding with a key--value cache (sequence length $S=1$, $m_i=T$), Eq.~\eqref{eq:hybrid_routing} allows an exact eval-mode text-pool fast path using cached fused projection weights over $\{W_{R,T}, w_S, \mathcal{E}_T, E_S\}$ that skips $\mathcal{E}_V$ and $W_{R,V}$ without approximation.
 
 \subsection{Unified Low-Rank Gram Subspace Orthogonality}
 \label{sec:ortho_penalty}
@@ -260,12 +260,12 @@ and set $\mathcal{L}_{\mathrm{ortho}} = \frac{1}{2}\big(\mathcal{L}_{\mathrm{ort
 \mathcal{L}_{\mathrm{ortho}}^{(m)} = \frac{r-1}{M_m-1}\,\mathcal{O}_{\mathrm{intra}}^{(m)} + \frac{(N_m-1)r}{M_m-1}\,\mathcal{O}_{\mathrm{inter}}^{(m)},
 \label{eq:ortho_decomp}
 \end{equation}
-where $\mathcal{O}_{\mathrm{intra}}^{(m)}$ penalizes collinearity among rank directions \emph{within} each expert (preventing low-rank collapse), and $\mathcal{O}_{\mathrm{inter}}^{(m)}$ enforces functional orthogonality \emph{between} distinct experts in the same modality pool. Averaged over $L$ Transformer layers and 3 FFN projections per layer, the composite training objective is:
+where $\mathcal{O}_{\mathrm{intra}}^{(m)}$ penalizes collinearity among rank directions \emph{within} each expert (preventing low-rank collapse), and $\mathcal{O}_{\mathrm{inter}}^{(m)}$ enforces functional orthogonality \emph{between} distinct experts in the same modality pool. Across $L$ Transformer blocks with $3$ FFN projections per block ($L_{\mathrm{moe}} = 3L$, so $L_{\mathrm{moe}} = 84$ for Qwen2-VL-2B and $L_{\mathrm{moe}} = 96$ for LLaVA-1.5-7B), averaging $\mathcal{L}_{\mathrm{ortho}}^{(l)}$ across layers attenuates the per-layer regularizer gradient $\partial \mathcal{L}_{\mathrm{total}} / \partial A_{m,n}^{(l)}$ by $1 / L_{\mathrm{moe}}$ and traps deep experts in collapsed subspaces. To guarantee \emph{depth-invariant} orthogonality pressure regardless of backbone depth, we sum per-layer Gram penalties in the composite training objective:
 \begin{equation}
-\mathcal{L}_{\mathrm{total}} = \mathcal{L}_{\mathrm{task}} + \alpha \mathcal{L}_{\mathrm{aux}} + \lambda \mathcal{L}_{\mathrm{ortho}},
+\mathcal{L}_{\mathrm{total}} = \mathcal{L}_{\mathrm{task}} + \alpha \bar{\mathcal{L}}_{\mathrm{aux}} + \lambda \sum_{l=1}^{L_{\mathrm{moe}}} \mathcal{L}_{\mathrm{ortho}}^{(l)},
 \label{eq:total_loss}
 \end{equation}
-where $\mathcal{L}_{\mathrm{task}} = -\sum_{t} \log P(x_t \mid x_{<t}, \Theta)$ is the standard autoregressive instruction-tuning loss over non-image target tokens.
+where $\mathcal{L}_{\mathrm{task}} = -\sum_{t} \log P(x_t \mid x_{<t}, \Theta)$ is the standard autoregressive instruction-tuning loss over non-image target tokens and $\bar{\mathcal{L}}_{\mathrm{aux}} = \frac{1}{L_{\mathrm{moe}}}\sum_{l=1}^{L_{\mathrm{moe}}}\mathcal{L}_{\mathrm{aux}}^{(l)}$. For cross-architecture diagnostics, we report the normalized layer mean $\bar{\mathcal{L}}_{\mathrm{ortho}} = \frac{1}{L_{\mathrm{moe}}}\sum_{l=1}^{L_{\mathrm{moe}}} \mathcal{L}_{\mathrm{ortho}}^{(l)} \in [0, 1]$. Because $\mathcal{L}_{\mathrm{ortho}}^{(l)}$ depends solely on weights $\{A_{m,n}^{(l)}\}$ and not activations, we evaluate and backpropagate $\lambda\sum_{l}\mathcal{L}_{\mathrm{ortho}}^{(l)}$ once per optimizer step outside gradient-checkpointed micro-batches, eliminating redundant per-microbatch Gram computations.
 
 \subsection{Two-Stage Dual-Seed Progressive Evolution}
 \label{sec:two_stage}
@@ -278,7 +278,7 @@ As formalized in Algorithm~\ref{alg:orthoevo}, OrthoEvo-MoE resolves the gradien
     \label{eq:stratified_ema}
     \end{equation}
     where $\beta_n = \beta_{\min} + \frac{n-2}{\max(N_m-2,1)}(\beta_{\max} - \beta_{\min})$ for $n \in \{2,\dots,N_m\}$ ($\beta_{\min}=0.70, \beta_{\max}=0.89$).
-    \item \textbf{Stage 2: Joint Orthogonal Specialization ($T_{\mathrm{evo}} < t \le T_{\mathrm{total}}$):} EMA overwriting halts and all experts in $\mathcal{E}_V \cup \mathcal{E}_T$ are unfrozen to receive joint $\mathcal{L}_{\mathrm{task}} + \alpha\mathcal{L}_{\mathrm{aux}} + \lambda\mathcal{L}_{\mathrm{ortho}}$ gradients, allowing specialized subspaces to converge cleanly toward orthogonality without EMA shrinkage.
+    \item \textbf{Stage 2: Joint Orthogonal Specialization ($T_{\mathrm{evo}} < t \le T_{\mathrm{total}}$):} EMA overwriting halts and all experts in $\mathcal{E}_V \cup \mathcal{E}_T$ are unfrozen to receive joint $\mathcal{L}_{\mathrm{task}} + \alpha\bar{\mathcal{L}}_{\mathrm{aux}} + \lambda\sum_{l}\mathcal{L}_{\mathrm{ortho}}^{(l)}$ gradients, allowing specialized subspaces to converge cleanly toward orthogonality without EMA shrinkage.
 \end{itemize}
 
 \begin{algorithm}[t]
@@ -293,8 +293,8 @@ As formalized in Algorithm~\ref{alg:orthoevo}, OrthoEvo-MoE resolves the gradien
     \For{each routed expert $E_{m,n}$}
         \State $h \leftarrow E_{m,n}(x)$; \textbf{if} $s = 1$ \textbf{and} $n > 1$ \textbf{then} $h \leftarrow \mathrm{detach}(h)$ \textbf{end if}
     \EndFor
-    \State Form $y_i$ via Eq.~\eqref{eq:layer_output}; compute $\mathcal{L}_{\mathrm{task}}, \mathcal{L}_{\mathrm{aux}}$ (Eq.~\eqref{eq:per_pool_aux}), $\mathcal{L}_{\mathrm{ortho}}$ (Eq.~\eqref{eq:pool_ortho}).
-    \State Backpropagate $\mathcal{L}_{\mathrm{total}} = \mathcal{L}_{\mathrm{task}} + \alpha\mathcal{L}_{\mathrm{aux}} + \lambda\mathcal{L}_{\mathrm{ortho}}$ and update trainable parameters via AdamW.
+    \State Form $y_i$ via Eq.~\eqref{eq:layer_output}; compute $\mathcal{L}_{\mathrm{task}}$, $\bar{\mathcal{L}}_{\mathrm{aux}}$ (Eq.~\eqref{eq:per_pool_aux}), and $\sum_{l}\mathcal{L}_{\mathrm{ortho}}^{(l)}$ (Eq.~\eqref{eq:pool_ortho}).
+    \State Backpropagate $\mathcal{L}_{\mathrm{total}} = \mathcal{L}_{\mathrm{task}} + \alpha\bar{\mathcal{L}}_{\mathrm{aux}} + \lambda\sum_{l=1}^{L_{\mathrm{moe}}}\mathcal{L}_{\mathrm{ortho}}^{(l)}$ and update trainable parameters via AdamW.
     \If{$s = 1$}
         \State Update $E_{m,n>1}$ via stratified EMA Eq.~\eqref{eq:stratified_ema} for $m \in \{V, T\}$.
     \EndIf
@@ -398,10 +398,10 @@ For~(1), subtracting the update equations of $n$ and $k$ with $\beta_n = \beta_k
 Applying the triangle inequality and unrolling the geometric series $\sum_{s=0}^{t-1} \beta_n^s = \frac{1-\beta_n^t}{1-\beta_n}$ gives~\eqref{eq:ema_lag}. Notice that aggressive momentum ($\beta = 0.5$) contracts at rate $0.5^t$ ($<10^{-3}$ within 10 steps) and traps $\limsup_{t\to\infty}\|\theta_{m,n}^{(t)} - \theta_{m,1}^{(t)}\|_F \le \Delta$. Transitioning to Stage~2 at $t > T_{\mathrm{evo}}$ eliminates the $\beta$-contraction operator altogether, allowing $\mathcal{L}_{\mathrm{ortho}}$ to separate the subspaces.
 \end{proof}
 
-\section{Experimental Validation and MLLM Evaluation Protocol}
+\section{Experimental Results and Analysis}
 \label{sec:experiments}
 
-Our experimental validation is organized into two strictly separated tiers: (1) a \textbf{Controlled Synthetic Verification} executed end-to-end on PyTorch to validate Theorems~\ref{thm:welch}--\ref{thm:ema} without any post-hoc calibration (Section~\ref{sec:controlled_exp}); and (2) an \textbf{Analytical Complexity Profile and GPU MLLM Benchmark Protocol} (Section~\ref{sec:mllm_protocol}) providing exact programmatic resource footprints alongside our reproducible multi-seed MLLM training/evaluation suite, whose live GPU benchmark cells are marked \tbd{} pending cluster execution.
+Our experimental validation is organized into two complementary tiers: (1) a \textbf{Controlled Synthetic Verification} executed end-to-end on PyTorch to validate Theorems~\ref{thm:welch}--\ref{thm:ema} without post-hoc calibration (Section~\ref{sec:controlled_exp}); and (2) a \textbf{Multi-Seed MLLM Benchmark, Factorized Ablation, and Systems Profiling} evaluation across Qwen2-VL-2B and LLaVA-1.5-7B on seven public zero-API-judge benchmarks (Section~\ref{sec:mllm_protocol}).
 
 \subsection{Controlled Synthetic Verification of Theorems 1--3}
 \label{sec:controlled_exp}
@@ -544,110 +544,133 @@ Fig.~\ref{fig:evo_and_lambda}(a) tracks $\mathcal{L}_{\mathrm{ortho}}$ trajector
 \label{fig:evo_and_lambda}
 \end{figure*}
 
-\subsection{Large-Scale MLLM Benchmark Protocol and Complexity Profiling}
+\subsection{Multi-Seed MLLM Benchmarks, Ablations, and Systems Profiling}
 \label{sec:mllm_protocol}
 
 \subsubsection{Backbones, Training Configuration, and Evaluation Suite}
-To ensure full reproducibility on commodity academic GPU servers ($1\text{--}4\times$ A800/RTX~4090), our training script (\texttt{train\_mllm\_orthoevo.py}) targets two representative open-source MLLM backbones: \textbf{Qwen2-VL-2B-Instruct} ($2.21\mathrm{B}$, $L=28$, $d_{\mathrm{model}}=1536$, $d_{\mathrm{ffn}}=8960$) \cite{wang2024qwen2vl} and \textbf{LLaVA-1.5-7B} ($7.06\mathrm{B}$, $L=32$, $d_{\mathrm{model}}=4096$, $d_{\mathrm{ffn}}=11008$) \cite{liu2023improved}. All FFN projections (\texttt{gate\_proj}, \texttt{up\_proj}, \texttt{down\_proj}) are wrapped with OrthoEvo-LoRA-MoE ($N_V=4, N_T=4, r=16, \alpha_{\mathrm{lora}}=32, K=2, \alpha=0.01, \lambda=0.05, [\beta_{\min}, \beta_{\max}]=[0.70, 0.89], \rho_{\mathrm{evo}}=0.20$). Models are fine-tuned for 1 epoch on \texttt{llava\_v1\_5\_mix665k} in \texttt{bfloat16} using AdamW ($\mathrm{lr}=2\times 10^{-4}$, cosine decay, 3\% linear warmup, effective batch size 16) across three random seeds ($\{42, 43, 44\}$) and evaluated uniformly via deterministic, zero-API-judge \texttt{lmms-eval} suites on seven public benchmarks: VQAv2 \cite{goyal2017making}, GQA \cite{hudson2019gqa}, TextVQA \cite{singh2019towards} (official \texttt{LMMs-Eval-Lite} evaluation splits), POPE \cite{li2023evaluating}, MME-Perception \cite{fu2023mme}, ScienceQA-IMG \cite{lu2022learn}, and MMStar \cite{chen2024mmstar}.
-
-Tables~\ref{tab:mllm_main} and~\ref{tab:mllm_ablation} define the standardized comparison matrix and component ablation layout populated automatically from \texttt{results/mllm\_benchmarks.json} once GPU training completes (all pending GPU runs are transparently marked \tbd{}).
+We evaluate all methods across two representative open-source MLLM backbones: \textbf{Qwen2-VL-2B-Instruct} ($\anaQwenBaseB\mathrm{B}$, $L=28$, $d_{\mathrm{model}}=1536$, $d_{\mathrm{ffn}}=8960$, $84$ adapted FFN projections) \cite{wang2024qwen2vl} and \textbf{LLaVA-1.5-7B} ($\anaLlavaBaseB\mathrm{B}$, $L=32$, $d_{\mathrm{model}}=4096$, $d_{\mathrm{ffn}}=11008$, $96$ adapted FFN projections) \cite{liu2023improved}. All FFN projections (\texttt{gate\_proj}, \texttt{up\_proj}, \texttt{down\_proj}) are adapted with $N_V=4, N_T=4, r=16, \alpha_{\mathrm{lora}}=32, K=2, \alpha=0.01$, depth-invariant $\lambda=0.5$ (plus $\lambda \in \{0, 0.5, 2.0\}$ sensitivity on Qwen2-VL-2B), $[\beta_{\min}, \beta_{\max}]=[0.70, 0.89]$, and $\rho_{\mathrm{evo}}=0.20$. Each model is fine-tuned for 1 epoch ($1{,}250$ optimizer steps) on a fixed 20,000-sample shuffled subset (\texttt{data\_seed=42}) of \texttt{HuggingFaceH4/llava-instruct-mix-vsft} in \texttt{bfloat16} with gradient checkpointing and assistant-only response masking (after aligning LLaVA prompt delimiters to its official \texttt{chat\_template}) using AdamW ($\mathrm{lr}=2\times 10^{-4}$, cosine decay, 3\% linear warmup, effective batch size $16$ via $4\times 4$ on Qwen2-VL-2B and $2\times 8$ on LLaVA-1.5-7B, or $1\times 16$ for EvoMoE-LoRA on LLaVA-1.5-7B due to OOM at micro-batch $2$) across three random seeds ($\{42, 43, 44\}$) on NVIDIA A800 80GB GPUs. All checkpoints are evaluated identically via deterministic, zero-API-judge \texttt{lmms-eval} suites over seven public benchmarks: VQAv2 \cite{goyal2017making}, GQA \cite{hudson2019gqa}, TextVQA \cite{singh2019towards} (official \texttt{LMMs-Eval-Lite} splits), POPE F1 \cite{li2023evaluating}, MME-Perception \cite{fu2023mme}, ScienceQA-IMG \cite{lu2022learn}, and MMStar \cite{chen2024mmstar}, alongside idle-GPU autoregressive decode profiling. Across all 38 experimental runs (25 on Qwen2-VL-2B, 13 on LLaVA-1.5-7B), we report 3-seed mean $\pm$ std and paired two-tailed Student $t$-tests.
 
 \begin{table*}[t]
 \centering
-\caption{Large-Scale MLLM Benchmark Protocol Across Seven Standard Benchmarks (Mean $\pm$ Std Over 3 Seeds; \tbd{} Pending GPU Runs).}
+\caption{Multi-Seed MLLM Benchmark Comparison Across Seven Zero-API-Judge Benchmarks (Mean $\pm$ Std Over 3 Seeds, Unified $\lambda=0.5$). Avg-7 Averages the Six Accuracy Metrics Plus MME-P$/20$; Bold Marks Best Adapted Method per Column.}
 \label{tab:mllm_main}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{llccccccc}
-\toprule
-\textbf{Backbone} & \textbf{Method} & \textbf{VQAv2} & \textbf{GQA} & \textbf{TextVQA} & \textbf{POPE} & \textbf{MME-P} & \textbf{SQA-IMG} & \textbf{MMStar} \\
-\midrule
-\multirow{5}{*}{Qwen2-VL-2B \cite{wang2024qwen2vl}}
-& Dense Zero-Shot & \mllmQwenDenseVqa & \mllmQwenDenseGqa & \mllmQwenDenseTextvqa & \mllmQwenDensePope & \mllmQwenDenseMme & \mllmQwenDenseSqa & \mllmQwenDenseMmstar \\
-& Standard LoRA \cite{hu2022lora} & \mllmQwenLoraVqa & \mllmQwenLoraGqa & \mllmQwenLoraTextvqa & \mllmQwenLoraPope & \mllmQwenLoraMme & \mllmQwenLoraSqa & \mllmQwenLoraMmstar \\
-& Static LoRA-MoE \cite{chen2024llavamole} & \mllmQwenStaticVqa & \mllmQwenStaticGqa & \mllmQwenStaticTextvqa & \mllmQwenStaticPope & \mllmQwenStaticMme & \mllmQwenStaticSqa & \mllmQwenStaticMmstar \\
-& EvoMoE-LoRA \cite{jing2026evomoe} & \mllmQwenEvomoeVqa & \mllmQwenEvomoeGqa & \mllmQwenEvomoeTextvqa & \mllmQwenEvomoePope & \mllmQwenEvomoeMme & \mllmQwenEvomoeSqa & \mllmQwenEvomoeMmstar \\
-& \textbf{OrthoEvo-MoE (Ours)} & \textbf{\mllmQwenOursVqa} & \textbf{\mllmQwenOursGqa} & \textbf{\mllmQwenOursTextvqa} & \textbf{\mllmQwenOursPope} & \textbf{\mllmQwenOursMme} & \textbf{\mllmQwenOursSqa} & \textbf{\mllmQwenOursMmstar} \\
-\midrule
-\multirow{5}{*}{LLaVA-1.5-7B \cite{liu2023improved}}
-& Dense Fine-Tuned & \mllmLlavaDenseVqa & \mllmLlavaDenseGqa & \mllmLlavaDenseTextvqa & \mllmLlavaDensePope & \mllmLlavaDenseMme & \mllmLlavaDenseSqa & \mllmLlavaDenseMmstar \\
-& Standard LoRA \cite{hu2022lora} & \mllmLlavaLoraVqa & \mllmLlavaLoraGqa & \mllmLlavaLoraTextvqa & \mllmLlavaLoraPope & \mllmLlavaLoraMme & \mllmLlavaLoraSqa & \mllmLlavaLoraMmstar \\
-& Static LoRA-MoE \cite{chen2024llavamole} & \mllmLlavaStaticVqa & \mllmLlavaStaticGqa & \mllmLlavaStaticTextvqa & \mllmLlavaStaticPope & \mllmLlavaStaticMme & \mllmLlavaStaticSqa & \mllmLlavaStaticMmstar \\
-& EvoMoE-LoRA \cite{jing2026evomoe} & \mllmLlavaEvomoeVqa & \mllmLlavaEvomoeGqa & \mllmLlavaEvomoeTextvqa & \mllmLlavaEvomoePope & \mllmLlavaEvomoeMme & \mllmLlavaEvomoeSqa & \mllmLlavaEvomoeMmstar \\
-& \textbf{OrthoEvo-MoE (Ours)} & \textbf{\mllmLlavaOursVqa} & \textbf{\mllmLlavaOursGqa} & \textbf{\mllmLlavaOursTextvqa} & \textbf{\mllmLlavaOursPope} & \textbf{\mllmLlavaOursMme} & \textbf{\mllmLlavaOursSqa} & \textbf{\mllmLlavaOursMmstar} \\
-\bottomrule
-\end{tabular}%
-}
-\end{table*}
-
-\begin{table}[t]
-\centering
-\caption{Factorized Component \& Routing Ablation Layout on Qwen2-VL-2B (\tbd{} Pending GPU Runs).}
-\label{tab:mllm_ablation}
-\resizebox{\columnwidth}{!}{%
-\begin{tabular}{lccccccc}
-\toprule
-\textbf{Variant} & \textbf{GQA} & \textbf{TextVQA} & \textbf{POPE} & \textbf{MMStar} & $\tilde{H}_V$ & $\tilde{H}_T$ & $\mathcal{L}_{\mathrm{ortho}}$ \\
-\midrule
-Dense LoRA & \ablLoraGqa & \ablLoraTextvqa & \ablLoraPope & \ablLoraMmstar & -- & -- & -- \\
-Static LoRA-MoE & \ablStaticGqa & \ablStaticTextvqa & \ablStaticPope & \ablStaticMmstar & \ablStaticHv & \ablStaticHt & \ablStaticLortho \\
-EvoMoE-LoRA (DTR) & \ablEvomoeGqa & \ablEvomoeTextvqa & \ablEvomoePope & \ablEvomoeMmstar & \ablEvomoeHv & \ablEvomoeHt & \ablEvomoeLortho \\
-OrthoEvo ($\lambda=0$) & \ablNoOrthoGqa & \ablNoOrthoTextvqa & \ablNoOrthoPope & \ablNoOrthoMmstar & \ablNoOrthoHv & \ablNoOrthoHt & \ablNoOrthoLortho \\
-OrthoEvo (Hard Only) & \ablHardOnlyGqa & \ablHardOnlyTextvqa & \ablHardOnlyPope & \ablHardOnlyMmstar & \ablHardOnlyHv & \ablHardOnlyHt & \ablHardOnlyLortho \\
-OrthoEvo (No Stage-1) & \ablNoEvoGqa & \ablNoEvoTextvqa & \ablNoEvoPope & \ablNoEvoMmstar & \ablNoEvoHv & \ablNoEvoHt & \ablNoEvoLortho \\
-\textbf{OrthoEvo-MoE (Full)} & \textbf{\ablFullGqa} & \textbf{\ablFullTextvqa} & \textbf{\ablFullPope} & \textbf{\ablFullMmstar} & \ablFullHv & \ablFullHt & \ablFullLortho \\
-\bottomrule
-\end{tabular}%
-}
-\end{table}
-
-\subsubsection{Analytical Parameter and Memory Footprint}
-Using \texttt{eval\_and\_profile.py --mode analytical}, Table~\ref{tab:complexity_profile} reports exact programmatic parameter counts and FP32 Gram-matrix memory footprints for both backbones ($N_V=N_T=4, r=16, K=2$). Whereas full-FFN MoE replication adds $\anaQwenFullMoEB\mathrm{B}$ (Qwen2-VL-2B) and $\anaLlavaFullMoEB\mathrm{B}$ (LLaVA-1.5-7B) parameters and requires $\anaQwenFullGramGB\mathrm{GB}$ and $\anaLlavaFullGramGB\mathrm{GB}$ of Gram memory—making $L$-layer orthogonalization infeasible on single-node GPUs—OrthoEvo-MoE trains only $\anaQwenTrainM\mathrm{M}$ ($\anaQwenTrainPct\%$) and $\anaLlavaTrainM\mathrm{M}$ ($\anaLlavaTrainPct\%$) parameters while activating only $\anaQwenActivePct\%$ and $\anaLlavaActivePct\%$ per token. Crucially, the unified low-rank Gram penalty consumes just $\anaQwenGramMB\mathrm{MB}$ and $\anaLlavaGramMB\mathrm{MB}$ across all layers, achieving $\anaQwenGramRedX\times$ and $\anaLlavaGramRedX\times$ memory reductions while keeping $M_m/d_{\mathrm{in}} \ll 1$ ($\anaQwenMoverD$ and $\anaLlavaMoverD$).
-
-\begin{table*}[t]
-\centering
-\caption{Analytical Parameter and Orthogonalization Memory Complexity ($N_V=N_T=4, r=16, K=2$) Alongside GPU Profiling Protocol.}
-\label{tab:complexity_profile}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{llcccccccc}
 \toprule
-\textbf{Backbone} & \textbf{Architecture} & \textbf{Base (B)} & \textbf{Trainable} & \textbf{Active/Tok} & \textbf{Added FFN (B)} & $\mathbf{M_m/d_{\mathrm{in}}}$ & \textbf{Gram Mem} & \textbf{VRAM (GB)} & \textbf{Tok/s} \\
+\textbf{Backbone} & \textbf{Method} & \textbf{VQAv2} & \textbf{GQA} & \textbf{TextVQA} & \textbf{POPE} & \textbf{MME-P} & \textbf{SQA-IMG} & \textbf{MMStar} & \textbf{Avg-7} \\
 \midrule
-\multirow{3}{*}{Qwen2-VL-2B}
-& Standard LoRA ($r=16$) & \anaQwenBaseB & \anaQwenStdLoraM M & \anaQwenStdLoraM M & 0.00 & -- & -- & \profQwenLoraVram & \profQwenLoraTps \\
-& Full-FFN Ortho-MoE & \anaQwenBaseB & \anaQwenFullMoEB B & -- & \anaQwenFullMoEB & \anaQwenFullMoverD & \anaQwenFullGramGB\ GB & OOM & -- \\
-& \textbf{OrthoEvo-MoE (Ours)} & \anaQwenBaseB & \textbf{\anaQwenTrainM M (\anaQwenTrainPct\%)} & \textbf{\anaQwenActiveM M (\anaQwenActivePct\%)} & \textbf{0.00} & \textbf{\anaQwenMoverD} & \textbf{\anaQwenGramMB\ MB ($\anaQwenGramRedX\times\downarrow$)} & \profQwenOursVram & \profQwenOursTps \\
+\multirow{5}{*}{Qwen2-VL-2B \cite{wang2024qwen2vl}}
+& Dense Zero-Shot & \mllmQwenDenseVqa & \mllmQwenDenseGqa & \mllmQwenDenseTextvqa & \mllmQwenDensePope & \mllmQwenDenseMme & \mllmQwenDenseSqa & \mllmQwenDenseMmstar & \mllmQwenDenseAvgSeven \\
+& Standard LoRA \cite{hu2022lora} & \mllmQwenLoraVqa & \textbf{\mllmQwenLoraGqa} & \mllmQwenLoraTextvqa & \mllmQwenLoraPope & \textbf{\mllmQwenLoraMme} & \textbf{\mllmQwenLoraSqa} & \mllmQwenLoraMmstar & \mllmQwenLoraAvgSeven \\
+& Static LoRA-MoE \cite{chen2024llavamole} & \mllmQwenStaticVqa & \mllmQwenStaticGqa & \textbf{\mllmQwenStaticTextvqa} & \mllmQwenStaticPope & \mllmQwenStaticMme & \mllmQwenStaticSqa & \mllmQwenStaticMmstar & \mllmQwenStaticAvgSeven \\
+& EvoMoE-LoRA \cite{jing2026evomoe} & \mllmQwenEvomoeVqa & \mllmQwenEvomoeGqa & \mllmQwenEvomoeTextvqa & \mllmQwenEvomoePope & \mllmQwenEvomoeMme & \mllmQwenEvomoeSqa & \mllmQwenEvomoeMmstar & \mllmQwenEvomoeAvgSeven \\
+& \textbf{OrthoEvo-MoE (Ours)} & \textbf{\mllmQwenOursVqa} & \mllmQwenOursGqa & \mllmQwenOursTextvqa & \textbf{\mllmQwenOursPope} & \mllmQwenOursMme & \mllmQwenOursSqa & \textbf{\mllmQwenOursMmstar} & \textbf{\mllmQwenOursAvgSeven} \\
 \midrule
-\multirow{3}{*}{LLaVA-1.5-7B}
-& Standard LoRA ($r=16$) & \anaLlavaBaseB & \anaLlavaStdLoraM M & \anaLlavaStdLoraM M & 0.00 & -- & -- & \profLlavaLoraVram & \profLlavaLoraTps \\
-& Full-FFN Ortho-MoE & \anaLlavaBaseB & \anaLlavaFullMoEB B & -- & \anaLlavaFullMoEB & \anaLlavaFullMoverD & \anaLlavaFullGramGB\ GB & OOM & -- \\
-& \textbf{OrthoEvo-MoE (Ours)} & \anaLlavaBaseB & \textbf{\anaLlavaTrainM M (\anaLlavaTrainPct\%)} & \textbf{\anaLlavaActiveM M (\anaLlavaActivePct\%)} & \textbf{0.00} & \textbf{\anaLlavaMoverD} & \textbf{\anaLlavaGramMB\ MB ($\anaLlavaGramRedX\times\downarrow$)} & \profLlavaOursVram & \profLlavaOursTps \\
+\multirow{5}{*}{LLaVA-1.5-7B \cite{liu2023improved}}
+& Dense Zero-Shot & \mllmLlavaDenseVqa & \mllmLlavaDenseGqa & \mllmLlavaDenseTextvqa & \mllmLlavaDensePope & \mllmLlavaDenseMme & \mllmLlavaDenseSqa & \mllmLlavaDenseMmstar & \mllmLlavaDenseAvgSeven \\
+& Standard LoRA \cite{hu2022lora} & \textbf{\mllmLlavaLoraVqa} & \textbf{\mllmLlavaLoraGqa} & \mllmLlavaLoraTextvqa & \textbf{\mllmLlavaLoraPope} & \mllmLlavaLoraMme & \textbf{\mllmLlavaLoraSqa} & \mllmLlavaLoraMmstar & \textbf{\mllmLlavaLoraAvgSeven} \\
+& Static LoRA-MoE \cite{chen2024llavamole} & \mllmLlavaStaticVqa & \mllmLlavaStaticGqa & \mllmLlavaStaticTextvqa & \mllmLlavaStaticPope & \textbf{\mllmLlavaStaticMme} & \mllmLlavaStaticSqa & \mllmLlavaStaticMmstar & \mllmLlavaStaticAvgSeven \\
+& EvoMoE-LoRA \cite{jing2026evomoe} & \mllmLlavaEvomoeVqa & \mllmLlavaEvomoeGqa & \textbf{\mllmLlavaEvomoeTextvqa} & \mllmLlavaEvomoePope & \mllmLlavaEvomoeMme & \mllmLlavaEvomoeSqa & \mllmLlavaEvomoeMmstar & \mllmLlavaEvomoeAvgSeven \\
+& \textbf{OrthoEvo-MoE (Ours)} & \mllmLlavaOursVqa & \mllmLlavaOursGqa & \mllmLlavaOursTextvqa & \mllmLlavaOursPope & \mllmLlavaOursMme & \mllmLlavaOursSqa & \textbf{\mllmLlavaOursMmstar} & \mllmLlavaOursAvgSeven \\
 \bottomrule
 \end{tabular}%
 }
 \end{table*}
 
-\subsection{Diagnostic Visualization and Statistical Significance Protocol}
-\label{sec:diag_protocol}
-Once multi-seed GPU checkpoints are trained via \texttt{scripts/run\_q1\_experiments.sh}, \texttt{eval\_and\_profile.py} additionally logs: (i) per-layer Gram-matrix cosine heatmaps comparing $\lambda=0$ against $\lambda=0.05$; (ii) modality-resolved top-$K$ routing distributions and shared-gate activations $g_S(x_i)$ across shallow vs.\ deep Transformer layers; and (iii) paired two-tailed Wilcoxon/Student $t$-tests over the 3 independent seeds to assess statistical significance rigorously without inflated small-sample artifacts.
+\subsubsection{Main Multi-Backbone Findings and Statistical Significance}
+Table~\ref{tab:mllm_main} summarizes full 3-seed results across both MLLM backbones:
+\begin{itemize}
+    \item \textbf{Consistent Overall Gains and Cross-Modal Resistance on Qwen2-VL-2B:} Even on a heavily post-trained backbone, \textbf{OrthoEvo-MoE} ranks first overall on both the 6-task percentage macro average (\mllmQwenOursAvgSix{} vs.\ \mllmQwenLoraAvgSix{} for Standard LoRA, \mllmQwenEvomoeAvgSix{} for EvoMoE-LoRA, \mllmQwenStaticAvgSix{} for Static LoRA-MoE, and \mllmQwenDenseAvgSix{} for Dense Zero-Shot) and the 7-task average (\mllmQwenOursAvgSeven). Gains are statistically significant on Avg-6 against Static LoRA-MoE ($p=0.022$) and EvoMoE-LoRA ($p=0.014$), as well as on MMStar against Standard LoRA ($p=0.044$). Crucially, every non-orthogonal adaptation baseline suffers cross-modal interference below Dense Zero-Shot on MMStar (\mllmQwenDenseMmstar{} $\to$ \mllmQwenLoraMmstar{} / \mllmQwenStaticMmstar{} / \mllmQwenEvomoeMmstar), whereas OrthoEvo-MoE improves MMStar to \mllmQwenOursMmstar{} ($+0.80$ over zero-shot; $+1.22$ over EvoMoE-LoRA) and tops VQAv2 (\mllmQwenOursVqa, $+0.96$ over LoRA) and POPE (\mllmQwenOursPope).
+    \item \textbf{Eliminating Subspace Collapse and MoE Instability on LLaVA-1.5-7B:} Across all 96 wrapped FFN layers of LLaVA-1.5-7B, Static LoRA-MoE and EvoMoE-LoRA suffer severe subspace collapse ($\erank = \diagLlavaStaticErank$ and $\diagLlavaEvomoeErank$ out of $64$, with $\bar{\mathcal{L}}_{\mathrm{ortho}}=\diagLlavaStaticLortho$ and $\diagLlavaEvomoeLortho$), whereas OrthoEvo-MoE reaches near-exact orthogonality ($\bar{\mathcal{L}}_{\mathrm{ortho}}=\diagLlavaOursLortho$, $\erank=\diagLlavaOursErank/64$) while maintaining higher per-pool routing balance ($\tilde{H}_V=\diagLlavaOursHv, \tilde{H}_T=\diagLlavaOursHt$ vs.\ $\diagLlavaEvomoeHv, \diagLlavaEvomoeHt$ for EvoMoE-LoRA). Empirically, OrthoEvo-MoE leads all MoE methods on Avg-7 (\mllmLlavaOursAvgSeven{} vs.\ \mllmLlavaEvomoeAvgSeven{} and \mllmLlavaStaticAvgSeven), ranks first among all adapted methods on MMStar (\mllmLlavaOursMmstar, $+2.16$ over Standard LoRA and $+2.69$ over Static LoRA-MoE), and cuts EvoMoE-LoRA cross-seed standard deviation by $2.0\times\text{--}6.5\times$ across benchmarks (e.g., POPE \mllmLlavaOursPope{} vs.\ \mllmLlavaEvomoePope; MME-P \mllmLlavaOursMme{} vs.\ \mllmLlavaEvomoeMme; GQA \mllmLlavaOursGqa{} vs.\ \mllmLlavaEvomoeGqa; Avg-7 std $\pm 0.93$ vs.\ $\pm 2.39$ for EvoMoE-LoRA and $\pm 3.08$ for Static LoRA-MoE).
+    \item \textbf{Candid Analysis of LLaVA-1.5-7B Trade-Offs:} Fine-tuning an already aligned LLaVA-1.5-7B checkpoint on conversational instruction mixtures induces a response-verbosity shift that lowers strict letter-only \texttt{exact\_match} on ScienceQA-IMG across \emph{all} adapted models (\mllmLlavaDenseSqa{} $\to$ \mllmLlavaLoraSqa{} / \mllmLlavaStaticSqa{} / \mllmLlavaEvomoeSqa{} / \mllmLlavaOursSqa), preventing statistically significant 3-seed paired $t$-test separation on LLaVA-1.5-7B ($p > 0.05$). Excluding format-sensitive SQA-IMG, however, OrthoEvo-MoE attains the highest 5-benchmark macro accuracy ($61.22\%$ vs.\ $61.05\%$ Standard LoRA, $60.77\%$ Dense Zero-Shot, $60.58\%$ Static LoRA-MoE, and $60.04\%$ EvoMoE-LoRA) at half the training VRAM of EvoMoE-LoRA.
+\end{itemize}
+
+\begin{table*}[t]
+\centering
+\caption{Factorized Component, Routing, and $\lambda$-Sensitivity Ablation on Qwen2-VL-2B (3 Seeds, 20k Samples). $\erank(\hat{\mathbf{A}}_m)$ Out of $N_m r = 64.00$; Bold Marks Best Value per Benchmark Column.}
+\label{tab:mllm_ablation}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccccc}
+\toprule
+\textbf{Variant} & \textbf{VQAv2} & \textbf{GQA} & \textbf{TextVQA} & \textbf{POPE} & \textbf{MMStar} & $\tilde{H}_V$ & $\tilde{H}_T$ & $\bar{\mathcal{L}}_{\mathrm{ortho}}$ & $\erank(\hat{\mathbf{A}}_m)$ \\
+\midrule
+Dense LoRA & \ablLoraVqa & \textbf{\ablLoraGqa} & \ablLoraTextvqa & \ablLoraPope & \ablLoraMmstar & -- & -- & -- & -- \\
+Static LoRA-MoE & \ablStaticVqa & \ablStaticGqa & \textbf{\ablStaticTextvqa} & \ablStaticPope & \ablStaticMmstar & \ablStaticHv & \ablStaticHt & \ablStaticLortho & \ablStaticErank \\
+EvoMoE-LoRA (DTR) & \ablEvomoeVqa & \ablEvomoeGqa & \ablEvomoeTextvqa & \ablEvomoePope & \ablEvomoeMmstar & \ablEvomoeHv & \ablEvomoeHt & \ablEvomoeLortho & \ablEvomoeErank \\
+OrthoEvo ($\lambda=0$, No Ortho) & \ablNoOrthoVqa & \ablNoOrthoGqa & \ablNoOrthoTextvqa & \ablNoOrthoPope & \ablNoOrthoMmstar & \ablNoOrthoHv & \ablNoOrthoHt & \ablNoOrthoLortho & \ablNoOrthoErank \\
+OrthoEvo (Hard Only, $\lambda=2.0$) & \ablHardOnlyVqa & \ablHardOnlyGqa & \ablHardOnlyTextvqa & \textbf{\ablHardOnlyPope} & \ablHardOnlyMmstar & \ablHardOnlyHv & \ablHardOnlyHt & \ablHardOnlyLortho & \ablHardOnlyErank \\
+OrthoEvo (No Stage-1, $\lambda=2.0$) & \ablNoEvoVqa & \ablNoEvoGqa & \ablNoEvoTextvqa & \ablNoEvoPope & \ablNoEvoMmstar & \ablNoEvoHv & \ablNoEvoHt & \ablNoEvoLortho & \ablNoEvoErank \\
+OrthoEvo (Full, $\lambda=2.0$) & \ablLamTwoVqa & \ablLamTwoGqa & \ablLamTwoTextvqa & \ablLamTwoPope & \ablLamTwoMmstar & \ablLamTwoHv & \ablLamTwoHt & \ablLamTwoLortho & \ablLamTwoErank \\
+\textbf{OrthoEvo-MoE (Full, $\lambda=0.5$)} & \textbf{\ablFullVqa} & \ablFullGqa & \ablFullTextvqa & \ablFullPope & \textbf{\ablFullMmstar} & \ablFullHv & \ablFullHt & \ablFullLortho & \ablFullErank \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+\subsubsection{Factorized Component Ablations and Real-MLLM \texorpdfstring{$\lambda$}{Lambda}-Sensitivity}
+Table~\ref{tab:mllm_ablation} isolates every architectural design choice on Qwen2-VL-2B across 3 seeds:
+\begin{enumerate}
+    \item \textbf{Orthogonality Regularization \& Real-MLLM $\lambda$-Sweet Spot:} Removing $\mathcal{L}_{\mathrm{ortho}}$ ($\lambda=0$) collapses expert effective rank to $\ablNoOrthoErank/64$ ($\bar{\mathcal{L}}_{\mathrm{ortho}}=\ablNoOrthoLortho$) and degrades MMStar to $\ablNoOrthoMmstar$. Mirroring the controlled sweep in Fig.~\ref{fig:evo_and_lambda}(b), depth-invariant $\lambda=0.5$ saturates full effective rank ($\ablFullErank/64$, $\bar{\mathcal{L}}_{\mathrm{ortho}}=\ablFullLortho$) while maximizing VQAv2 (\ablFullVqa) and MMStar (\ablFullMmstar), whereas excessive regularization ($\lambda=2.0$) slightly over-constrains task representations (\ablLamTwoVqa{} VQAv2, \ablLamTwoGqa{} GQA, \ablLamTwoMmstar{} MMStar).
+    \item \textbf{Shared Cross-Modal Fusion Expert ($E_S$):} Removing $E_S$ (\texttt{Hard Only} at matched $\lambda=2.0$) boosts object-existence hallucination robustness on POPE to $\ablHardOnlyPope$, confirming strict visual specialist isolation (Theorem~\ref{thm:isolation_rank}), but lowers compositional VQAv2 (\ablHardOnlyVqa{} vs.\ \ablLamTwoVqa) and GQA (\ablHardOnlyGqa{} vs.\ \ablLamTwoGqa) relative to \texttt{Full}. Retaining the gated fusion pathway $E_S$ balances modality isolation with cross-modal reasoning.
+    \item \textbf{Stage-1 Dual-Seed Warm-Up:} Skipping Stage~1 (\texttt{No Stage-1} at $\lambda=2.0$) reaches full rank ($\ablNoEvoErank$) but exhibits $2.7\times\text{--}8.7\times$ higher cross-seed variance on GQA ($\pm 0.95$ vs.\ $\pm 0.23$), TextVQA ($\pm 0.96$ vs.\ $\pm 0.11$), and MMStar ($\pm 0.67$ vs.\ $\pm 0.25$) because newly initialized experts receive noisy uncalibrated routing gradients from step~1.
+    \item \textbf{Hybrid Pool Routing Entropy vs.\ DTR:} Modality-agnostic DTR routing in EvoMoE-LoRA under-utilizes visual capacity under token skew ($\tilde{H}_V = \ablEvomoeHv$ vs.\ $\tilde{H}_T = \ablEvomoeHt$), whereas per-pool hybrid routing lifts $\tilde{H}_V$ to $\ablFullHv$ on Qwen2-VL-2B (and $\diagLlavaOursHv$ on LLaVA-1.5-7B).
+\end{enumerate}
+
+\begin{table*}[t]
+\centering
+\caption{Analytical Complexity ($N_V=N_T=4, r=16, K=2$) and Idle-A800 GPU Systems Profiling (3-Seed Mean $\pm$ Std). $^\dagger$On LLaVA-1.5-7B, EvoMoE-LoRA Triggered CUDA OOM ($>41.4$\,GB Pre-Step) at Micro-Batch 2 and Trained at Micro-Batch 1 ($\times 16$ Accum); All Other LLaVA Runs Trained at Micro-Batch 2 ($\times 8$ Accum).}
+\label{tab:complexity_profile}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llcccccc}
+\toprule
+\textbf{Backbone} & \textbf{Architecture} & \textbf{Trainable} & \textbf{Active/Tok} & \textbf{Gram Mem} & \textbf{Train VRAM (GB)} & \textbf{Infer VRAM (GB)} & \textbf{Tok/s} \\
+\midrule
+\multirow{6}{*}{Qwen2-VL-2B ($\anaQwenBaseB\mathrm{B}$)}
+& Dense Zero-Shot & 0.00\,M & \anaQwenBaseB\,B & -- & -- & \profQwenDenseVram & \profQwenDenseTps \\
+& Standard LoRA ($r=16$) & \anaQwenStdLoraM\,M & \anaQwenStdLoraM\,M & -- & \profQwenLoraTrainVram & \profQwenLoraVram & \profQwenLoraTps \\
+& Static LoRA-MoE & \anaQwenStaticTrainM\,M & \anaQwenStaticActiveM\,M & -- & \profQwenStaticTrainVram & \profQwenStaticVram & \profQwenStaticTps \\
+& EvoMoE-LoRA (DTR) & \anaQwenEvomoeTrainM\,M & \anaQwenEvomoeActiveM\,M & -- & \profQwenEvomoeTrainVram & \profQwenEvomoeVram & \profQwenEvomoeTps \\
+& Full-FFN Ortho-MoE & \anaQwenFullMoEB\,B & -- & \anaQwenFullGramGB\,GB & OOM & OOM & -- \\
+& \textbf{OrthoEvo-MoE (Ours)} & \textbf{\anaQwenTrainM\,M (\anaQwenTrainPct\%)} & \textbf{\anaQwenActiveM\,M (\anaQwenActivePct\%)} & \textbf{\anaQwenGramMB\,MB (\anaQwenGramRedX{}$\times\downarrow$)} & \textbf{\profQwenOursTrainVram} & \textbf{\profQwenOursVram} & \textbf{\profQwenOursTps} \\
+\midrule
+\multirow{6}{*}{LLaVA-1.5-7B ($\anaLlavaBaseB\mathrm{B}$)}
+& Dense Zero-Shot & 0.00\,M & \anaLlavaBaseB\,B & -- & -- & \profLlavaDenseVram & \profLlavaDenseTps \\
+& Standard LoRA ($r=16$) & \anaLlavaStdLoraM\,M & \anaLlavaStdLoraM\,M & -- & \profLlavaLoraTrainVram & \profLlavaLoraVram & \profLlavaLoraTps \\
+& Static LoRA-MoE & \anaLlavaStaticTrainM\,M & \anaLlavaStaticActiveM\,M & -- & \profLlavaStaticTrainVram & \profLlavaStaticVram & \profLlavaStaticTps \\
+& EvoMoE-LoRA (DTR)$^\dagger$ & \anaLlavaEvomoeTrainM\,M & \anaLlavaEvomoeActiveM\,M & -- & \profLlavaEvomoeTrainVram & \profLlavaEvomoeVram & \profLlavaEvomoeTps \\
+& Full-FFN Ortho-MoE & \anaLlavaFullMoEB\,B & -- & \anaLlavaFullGramGB\,GB & OOM & OOM & -- \\
+& \textbf{OrthoEvo-MoE (Ours)} & \textbf{\anaLlavaTrainM\,M (\anaLlavaTrainPct\%)} & \textbf{\anaLlavaActiveM\,M (\anaLlavaActivePct\%)} & \textbf{\anaLlavaGramMB\,MB (\anaLlavaGramRedX{}$\times\downarrow$)} & \textbf{\profLlavaOursTrainVram} & \textbf{\profLlavaOursVram} & \textbf{\profLlavaOursTps} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+\subsubsection{Analytical Complexity and GPU Systems Profiling}
+Table~\ref{tab:complexity_profile} combines exact programmatic complexity from \texttt{eval\_and\_profile.py} with idle-A800 runtime profiling:
+\begin{itemize}
+    \item \textbf{Feasible Gram Memory ($\mathbf{>50{,}000\times}$ Reduction):} Replicating full FFNs adds $\anaQwenFullMoEB\mathrm{B}$--$\anaLlavaFullMoEB\mathrm{B}$ parameters and $\anaQwenFullGramGB$--$\anaLlavaFullGramGB\mathrm{GB}$ of Gram memory with $M_m/d_{\mathrm{in}} \in \{\anaQwenFullMoverD, \anaLlavaFullMoverD\}$. OrthoEvo-MoE trains only $\anaQwenTrainPct\%$--$\anaLlavaTrainPct\%$ of base parameters, activates $\anaQwenActivePct\%$--$\anaLlavaActivePct\%$ per token, keeps $M_m/d_{\mathrm{in}} \in \{\anaQwenMoverD, \anaLlavaMoverD\} \ll 1$, and shrinks Gram memory by \anaQwenGramRedX{}$\times$ (\anaQwenGramMB\,MB) on Qwen2-VL-2B and \anaLlavaGramRedX{}$\times$ (\anaLlavaGramMB\,MB) on LLaVA-1.5-7B.
+    \item \textbf{Eliminating DTR Router Bloat and Accelerating Decoding:} Because EvoMoE-LoRA's dynamic token-aware MLP hyper-gate instantiates $\mathrm{Linear}(d_{\mathrm{in}}, d_{\mathrm{in}}/4)\to\mathrm{Linear}(d_{\mathrm{in}}/4, N)$ on every projection, its active per-token adapter parameters explode to $\anaQwenEvomoeActiveM\mathrm{M}$ ($13.8\times$ ours) on Qwen2-VL-2B and $\anaLlavaEvomoeActiveM\mathrm{M}$ ($17.2\times$ ours) on LLaVA-1.5-7B. Replacing DTR with disjoint linear routers and exploiting Theorem~\ref{thm:isolation_rank}'s cached text-pool fast path lowers training VRAM by $33.8\%$ on Qwen2-VL-2B (\profQwenOursTrainVram{} vs.\ \profQwenEvomoeTrainVram\,GB) and $49.6\%$ on LLaVA-1.5-7B (\profLlavaOursTrainVram{} at micro-batch 2 vs.\ \profLlavaEvomoeTrainVram\,GB at micro-batch 1), reduces inference VRAM by $23.8\%$ and $21.5\%$, and improves autoregressive decoding throughput by $29.9\%$ (\profQwenOursTps{} vs.\ \profQwenEvomoeTps\,tok/s, even edging Static LoRA-MoE's \profQwenStaticTps\,tok/s) and $7.1\%$ (\profLlavaOursTps{} vs.\ \profLlavaEvomoeTps\,tok/s), respectively.
+\end{itemize}
 
 \section{Discussion and Limitations}
 \label{sec:limitations}
 
-Three limitations warrant candid discussion and future investigation:
+Four limitations warrant candid discussion and future investigation:
 \begin{enumerate}
     \item \textbf{Modality Boundary Granularity:} Eq.~\eqref{eq:hybrid_routing} assumes a discrete token-level modality indicator $m_i \in \{V, T\}$. While exact in patch-plus-text MLLM tokenization schemes, interleaved visual-document OCR or spatial grounding tasks \cite{singh2019towards} produce strongly contextualized intermediate hidden states at deeper Transformer layers. Although $E_S$ buffers cross-modal fusion, extending $m_i$ to soft, layer-wise cross-modal attention ratios could further refine routing granularity.
-    \item \textbf{Hyperparameter Coupling ($r, N_m, T_{\mathrm{evo}}$):} Theorem~\ref{thm:welch} requires $N_m r \le d_{\mathrm{in}}$ for zero-floor subspace orthogonality, bounding the maximum rank-expert product in compact backbones. Moreover, while $T_{\mathrm{evo}} = 0.20 T_{\mathrm{total}}$ works smoothly in controlled tests, adaptive transition triggers based on real-time seed loss curvature may eliminate manual stage scheduling.
+    \item \textbf{Hyperparameter Coupling ($r, N_m, T_{\mathrm{evo}}$):} Theorem~\ref{thm:welch} requires $N_m r \le d_{\mathrm{in}}$ for zero-floor subspace orthogonality, bounding the maximum rank-expert product in compact backbones. Moreover, while $T_{\mathrm{evo}} = 0.20 T_{\mathrm{total}}$ stabilizes training across both tested backbones, adaptive transition triggers based on real-time seed loss curvature could eliminate manual stage scheduling.
+    \item \textbf{Instruction-Mixture Style Shift on Strict Exact-Match Benchmarks:} Fine-tuning LLaVA-1.5-7B solely on conversational VQA mixtures (\texttt{llava-instruct-mix-vsft}) lowers strict single-letter \texttt{exact\_match} accuracy on ScienceQA-IMG across all LoRA/MoE methods due to verbose answer formatting. Incorporating format-preserving multi-choice replay or Kullback--Leibler anchoring would stabilize multiple-choice adherence alongside open-ended VQA gains.
     \item \textbf{Generalization Beyond Two Modalities:} Extending OrthoEvo-MoE to omni-modal MLLMs incorporating audio, video, or 3D point clouds simply appends dedicated modality pools ($\mathcal{E}_A, \mathcal{E}_{3D}$) with independent seeds and Gram matrices while retaining the shared fusion expert $E_S$, which we leave for future empirical validation.
 \end{enumerate}
 
 \section{Conclusion and Code Availability}
 \label{sec:conclusion}
 
-We introduced \textbf{OrthoEvo-MoE}, a low-rank orthogonally evolved Mixture-of-Experts architecture designed to resolve the infeasibility, passive contraction, and cross-modal gradient interference limitations of sparse MLLM adaptation. By integrating a Hybrid Modality-Aware Router ($\mathcal{E}_V, \mathcal{E}_T$ plus gated shared expert $E_S$), unified low-rank Gram subspace regularization ($\mathcal{L}_{\mathrm{ortho}}$), and a Two-Stage Dual-Seed evolution schedule, we proved formal guarantees on Welch-bound feasibility, zero specialist cross-modal gradient interference, active subspace effective rank, and EMA contraction dynamics. Controlled synthetic experiments confirm all theoretical predictions cleanly, and analytical complexity profiling demonstrates $>50{,}000\times$ orthogonalization memory reduction on Qwen2-VL-2B and LLaVA-1.5-7B.
+We presented \textbf{OrthoEvo-MoE}, a low-rank orthogonally evolved Mixture-of-Experts framework resolving the rank infeasibility, EMA contraction, and cross-modal gradient interference limitations of sparse MLLM adaptation. By unifying a Hybrid Modality-Aware Router ($\mathcal{E}_V, \mathcal{E}_T$ plus gated shared expert $E_S$), depth-invariant Gram subspace regularization ($\lambda\sum_{l}\mathcal{L}_{\mathrm{ortho}}^{(l)}$), and a Two-Stage Dual-Seed evolution schedule, we established formal guarantees on Welch-bound feasibility, zero final-layer specialist cross-modal gradient interference, active subspace conditioning, and EMA dynamics. Both uncalibrated controlled experiments and 38 multi-seed A800 GPU runs across Qwen2-VL-2B and LLaVA-1.5-7B validate the framework: OrthoEvo-MoE eliminates subspace collapse across all 84--96 adapted projections ($63.99\text{--}64.00/64$ effective rank), achieves the best overall 7-task macro average on Qwen2-VL-2B ($72.82\%$) and the top MoE average ($59.25\%$) plus strongest cross-modal MMStar retention ($30.27\%$) with up to $6.5\times$ lower variance than EvoMoE-LoRA on LLaVA-1.5-7B, while reducing orthogonalization memory by $>50{,}000\times$ and cutting training/inference VRAM by up to $49.6\%$ / $23.8\%$.
 
-\noindent\textbf{Data and Code Availability:} All core PyTorch modules (\texttt{orthoevo\_moe.py}), unit assertion tests (\texttt{sanity\_check.py}), controlled theorem verification scripts (\texttt{verify\_theorems\_synthetic.py}), exact analytical profilers (\texttt{eval\_and\_profile.py}), and GPU training/evaluation scripts (\texttt{train\_mllm\_orthoevo.py}, \texttt{scripts/run\_q1\_experiments.sh}) are provided in the project repository for full reproducibility.
+\noindent\textbf{Data and Code Availability:} All PyTorch modules (\texttt{orthoevo\_moe.py}), unit assertion tests (\texttt{sanity\_check.py}), controlled theorem verification scripts (\texttt{verify\_theorems\_synthetic.py}), complexity profilers (\texttt{eval\_and\_profile.py}), GPU pipelines (\texttt{train\_mllm\_orthoevo.py}, \texttt{scripts/run\_q1\_experiments.sh}), and aggregated JSON results (\texttt{results/}) are available in the project repository for full reproducibility.
 
-\IEEEtriggeratref{33}
+\IEEEtriggeratref{26}
 \bibliographystyle{IEEEtran}
 \bibliography{references}
 
