@@ -125,7 +125,7 @@ def main() -> None:
     # 3. Real GPU MLLM Benchmark Macros (Tables III & IV) - defaults cleanly to \tbd until GPU runs finish
     for backbone_tag in ("Qwen", "Llava"):
         for method_tag in ("Dense", "Lora", "Static", "Evomoe", "Ours"):
-            for metric_tag in ("Vqa", "Gqa", "Textvqa", "Pope", "Mme", "Sqa", "Mmb", "Mmstar"):
+            for metric_tag in ("Vqa", "Gqa", "Textvqa", "Pope", "Mme", "Sqa", "Mmb", "Mmstar", "AvgSix", "AvgSeven"):
                 val = (
                     mllm.get("main_table", {})
                     .get(backbone_tag, {})
@@ -134,16 +134,22 @@ def main() -> None:
                 )
                 lines.append(f"\\newcommand{{\\mllm{backbone_tag}{method_tag}{metric_tag}}}{{{val}}}")
 
-    for abl_tag in ("Dense", "Lora", "Static", "Evomoe", "NoOrtho", "HardOnly", "NoEvo", "Full"):
-        for metric_tag in ("Gqa", "Textvqa", "Pope", "Mmstar", "Hv", "Ht", "Lortho"):
+    for abl_tag in ("Dense", "Lora", "Static", "Evomoe", "NoOrtho", "HardOnly", "NoEvo", "Full", "LamTwo"):
+        for metric_tag in ("Vqa", "Gqa", "Textvqa", "Pope", "Mmstar", "Hv", "Ht", "Lortho", "Erank"):
             val = mllm.get("ablation_table", {}).get(abl_tag, {}).get(metric_tag, r"\tbd")
             lines.append(f"\\newcommand{{\\abl{abl_tag}{metric_tag}}}{{{val}}}")
 
     for b_tag in ("Qwen", "Llava"):
         for m_tag in ("Dense", "Lora", "Static", "Evomoe", "Ours"):
-            for prof_tag in ("Vram", "Tps"):
+            for prof_tag in ("Vram", "TrainVram", "Tps"):
                 val = mllm.get("profiling", {}).get(b_tag, {}).get(m_tag, {}).get(prof_tag, r"\tbd")
                 lines.append(f"\\newcommand{{\\prof{b_tag}{m_tag}{prof_tag}}}{{{val}}}")
+
+    for b_tag in ("Qwen", "Llava"):
+        for m_tag in ("Static", "Evomoe", "Ours"):
+            for diag_tag in ("Hv", "Ht", "Lortho", "Erank"):
+                val = mllm.get("main_diagnostics", {}).get(b_tag, {}).get(m_tag, {}).get(diag_tag, r"\tbd")
+                lines.append(f"\\newcommand{{\\diag{b_tag}{m_tag}{diag_tag}}}{{{val}}}")
 
     Path("results_macros.tex").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("Generated results_macros.tex successfully.")

@@ -29,10 +29,12 @@ MODE_TO_ABL_TAG = {
     "orthoevo_hard_only": "HardOnly",
     "orthoevo_no_evo": "NoEvo",
     "orthoevo_full": "Full",
+    "orthoevo_full_lam20": "LamTwo",
 }
 
-BENCHMARK_METRICS = ("Vqa", "Gqa", "Textvqa", "Pope", "Mme", "Sqa", "Mmb", "Mmstar")
-ABLATION_BENCH_METRICS = ("Gqa", "Textvqa", "Pope", "Mmstar")
+SIX_PCT_METRICS = ("Vqa", "Gqa", "Textvqa", "Pope", "Sqa", "Mmstar")
+BENCHMARK_METRICS = ("Vqa", "Gqa", "Textvqa", "Pope", "Mme", "Sqa", "Mmb", "Mmstar", "AvgSix", "AvgSeven")
+ABLATION_BENCH_METRICS = ("Vqa", "Gqa", "Textvqa", "Pope", "Mmstar")
 
 
 def fmt_mean_std(vals: List[float], decimals: int = 2) -> str:
@@ -66,9 +68,17 @@ def _extract_run_record(run_dir: Path) -> Dict[str, float]:
 
     benchmarks = eval_data.get("benchmarks", {})
     for m_tag in BENCHMARK_METRICS:
+        if m_tag in ("AvgSix", "AvgSeven"):
+            continue
         val = benchmarks.get(m_tag)
         if isinstance(val, (int, float)):
             rec[m_tag] = float(val)
+
+    if all(k in rec for k in SIX_PCT_METRICS):
+        pct_sum = sum(rec[k] for k in SIX_PCT_METRICS)
+        rec["AvgSix"] = pct_sum / 6.0
+        if "Mme" in rec:
+            rec["AvgSeven"] = (pct_sum + rec["Mme"] / 20.0) / 7.0
 
     diag = eval_data.get("diagnostics", {})
     t_sum = train_data.get("summary_metrics", {})
@@ -76,18 +86,24 @@ def _extract_run_record(run_dir: Path) -> Dict[str, float]:
     hv = diag.get("H_v_norm", t_sum.get("final_H_v_norm"))
     ht = diag.get("H_t_norm", t_sum.get("final_H_t_norm"))
     lo = diag.get("l_ortho", t_sum.get("final_l_ortho"))
+    erank = diag.get("effective_rank", t_sum.get("final_effective_rank"))
     if isinstance(hv, (int, float)) and hv > 0:
         rec["Hv"] = float(hv)
     if isinstance(ht, (int, float)) and ht > 0:
         rec["Ht"] = float(ht)
     if isinstance(lo, (int, float)):
         rec["Lortho"] = float(lo)
+    if isinstance(erank, (int, float)) and erank > 0:
+        rec["Erank"] = float(erank)
 
     prof = eval_data.get("profiling", {})
     e_vram = prof.get("peak_vram_gb")
     e_tps = prof.get("tokens_per_sec")
     t_vram = t_sum.get("peak_vram_gb")
     t_tps = t_sum.get("tokens_per_sec")
+
+    if isinstance(t_vram, (int, float)) and t_vram > 0:
+        rec["TrainVram"] = float(t_vram)
 
     if isinstance(e_vram, (int, float)) and e_vram > 0 and isinstance(e_tps, (int, float)) and e_tps > 0:
         rec["Vram"] = float(e_vram)
@@ -110,6 +126,7 @@ def aggregate_checkpoints(checkpoints_dir: Path) -> Dict:
         "main_table": {},
         "ablation_table": {},
         "profiling": {},
+        "main_diagnostics": {},
         "p_values": {},
     }
     if not checkpoints_dir.exists():
@@ -139,6 +156,7 @@ def aggregate_checkpoints(checkpoints_dir: Path) -> Dict:
     for b_tag, modes_dict in seed_store.items():
         out["main_table"].setdefault(b_tag, {})
         out["profiling"].setdefault(b_tag, {})
+        out["main_diagnostics"].setdefault(b_tag, {})
         for mode_name, per_seed in modes_dict.items():
             main_tag = MODE_TO_MAIN_TAG.get(mode_name)
             if main_tag is None:
@@ -151,10 +169,17 @@ def aggregate_checkpoints(checkpoints_dir: Path) -> Dict:
                     out["main_table"][b_tag][main_tag][metric_tag] = fmt_mean_std(vals, decimals=dec)
 
             out["profiling"][b_tag].setdefault(main_tag, {})
-            for prof_tag, dec in (("Vram", 2), ("Tps", 1)):
+            for prof_tag, dec in (("Vram", 2), ("TrainVram", 2), ("Tps", 1)):
                 vals = [s[prof_tag] for s in per_seed.values() if prof_tag in s]
                 if vals:
                     out["profiling"][b_tag][main_tag][prof_tag] = fmt_mean_std(vals, decimals=dec)
+
+            if main_tag in ("Static", "Evomoe", "Ours"):
+                out["main_diagnostics"][b_tag].setdefault(main_tag, {})
+                for diag_tag, dec in (("Hv", 3), ("Ht", 3), ("Lortho", 4), ("Erank", 2)):
+                    vals = [s[diag_tag] for s in per_seed.values() if diag_tag in s]
+                    if vals:
+                        out["main_diagnostics"][b_tag][main_tag][diag_tag] = f"{float(np.mean(vals)):.{dec}f}"
 
         # Paired t-tests: orthoevo_full vs baselines across matching seeds
         ours_seeds = modes_dict.get("orthoevo_full", {})
@@ -189,7 +214,7 @@ def aggregate_checkpoints(checkpoints_dir: Path) -> Dict:
                 if vals:
                     out["ablation_table"][abl_tag][metric_tag] = fmt_mean_std(vals, decimals=2)
             if abl_tag != "Lora":
-                for diag_tag, dec in (("Hv", 3), ("Ht", 3), ("Lortho", 4)):
+                for diag_tag, dec in (("Hv", 3), ("Ht", 3), ("Lortho", 4), ("Erank", 2)):
                     vals = [s[diag_tag] for s in per_seed.values() if diag_tag in s]
                     if vals:
                         out["ablation_table"][abl_tag][diag_tag] = f"{float(np.mean(vals)):.{dec}f}"
